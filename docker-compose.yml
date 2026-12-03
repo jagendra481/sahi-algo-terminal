@@ -6,10 +6,14 @@ services:
     container_name: sahi-terminal-backend
     restart: unless-stopped
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       - APP_HOST=0.0.0.0
       - APP_PORT=8000
+      - DATABASE_URL=sqlite+aiosqlite:////app/data/sahi_terminal.db
+      - LOG_DIR=/app/data/logs
+      - TOKEN_CACHE_PATH=/app/data/.sahi_token_cache
     volumes:
       - ./data:/app/data
     ports:
