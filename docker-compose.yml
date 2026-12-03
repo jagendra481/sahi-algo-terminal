@@ -3,6 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.backend
+      network: host
     container_name: sahi-terminal-backend
     restart: unless-stopped
     env_file:
@@ -23,6 +24,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.frontend
+      network: host
     container_name: sahi-terminal-frontend
     restart: unless-stopped
     depends_on:
