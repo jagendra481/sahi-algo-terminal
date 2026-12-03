@@ -1,0 +1,234 @@
+"""FastAPI application entrypoint and lifecycle orchestrator."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api import (
+    account,
+    auth,
+    backtest,
+    marketdata,
+    orders,
+    portfolio,
+    reports,
+    risk,
+    settings as settings_api,
+    strategies,
+    ws_relay,
+)
+from app.api.deps import AppContainer
+from app.broker.paper_broker import PaperBroker
+from app.broker.rate_limiter import CentralRateLimiter
+from app.broker.sahi_adapter import SahiBrokerAdapter
+from app.config import get_settings
+from app.logging_config import register_masked_secrets, setup_logging
+from app.models.database import create_all_tables, dispose_db, init_db_engine
+from app.risk.engine import RiskEngine
+from app.services.alert_service import AlertService
+from app.services.auth_service import IST, AuthService
+from app.services.candle_service import CandleService
+from app.services.event_bus import EventBus
+from app.services.instrument_service import InstrumentService
+from app.services.marketdata_service import MarketDataService
+from app.services.order_manager import OrderManager
+from app.services.portfolio_service import PortfolioService
+from app.services.reconciliation_service import ReconciliationService
+from app.services.report_service import ReportService
+from app.strategy_engine.runner import StrategyRunner
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    setup_logging(settings.log_dir, settings.log_level)
+    register_masked_secrets(
+        [
+            settings.sahi_secret,
+            settings.sahi_totp_secret,
+            settings.telegram_bot_token,
+            settings.smtp_password,
+        ]
+    )
+
+    init_db_engine(settings.database_url)
+    await create_all_tables()
+
+    rate_limiter = CentralRateLimiter()
+    broker = SahiBrokerAdapter(
+        rate_limiter=rate_limiter,
+        token_cache_path=settings.token_cache_path,
+        use_os_keychain=settings.use_os_keychain,
+        scrip_master_url=settings.sahi_scrip_master_url,
+    )
+    event_bus = EventBus()
+    paper_broker = PaperBroker(event_bus)
+    auth_service = AuthService(broker, settings, event_bus)
+    instrument_service = InstrumentService(settings.sahi_scrip_master_url, event_bus)
+    marketdata_service = MarketDataService(
+        broker,
+        auth_service,
+        event_bus,
+        stale_seconds=settings.feed_stale_seconds,
+    )
+    candle_service = CandleService(broker, auth_service, event_bus)
+    order_manager = OrderManager(
+        broker, paper_broker, auth_service, instrument_service, marketdata_service, event_bus
+    )
+    portfolio_service = PortfolioService(
+        broker, paper_broker, auth_service, marketdata_service, instrument_service, event_bus
+    )
+    strategy_runner = StrategyRunner(candle_service, order_manager, event_bus)
+    risk_engine = RiskEngine(settings, auth_service, marketdata_service, event_bus)
+    alert_service = AlertService(settings, event_bus)
+    report_service = ReportService()
+    reconciliation_service = ReconciliationService(
+        auth_service, portfolio_service, strategy_runner, alert_service, event_bus
+    )
+
+    # Wire cross-service risk & alert callbacks
+    setattr(portfolio_service, "_cancel_order_cb", order_manager.cancel_order)
+    order_manager.attach_risk_and_alerts(risk_engine, alert_service)
+    risk_engine.attach_callbacks(
+        alert_service=alert_service,
+        portfolio_provider=portfolio_service,
+        strategy_stopper=strategy_runner.stop_all_strategies,
+    )
+
+    # Wire live ticks to CandleService, PaperBroker & StrategyRunner
+    marketdata_service.register_tick_listener(candle_service.on_tick)
+    marketdata_service.register_tick_listener(paper_broker.on_tick)
+    marketdata_service.register_tick_listener(
+        lambda tick: asyncio.create_task(strategy_runner.on_tick(tick))
+    )
+
+    container = AppContainer(
+        settings=settings,
+        rate_limiter=rate_limiter,
+        broker=broker,
+        paper_broker=paper_broker,
+        event_bus=event_bus,
+        auth_service=auth_service,
+        instrument_service=instrument_service,
+        marketdata_service=marketdata_service,
+        candle_service=candle_service,
+        order_manager=order_manager,
+        portfolio_service=portfolio_service,
+        strategy_runner=strategy_runner,
+        risk_engine=risk_engine,
+        alert_service=alert_service,
+        report_service=report_service,
+        reconciliation_service=reconciliation_service,
+    )
+    app.state.container = container
+
+    count = await instrument_service.initialize_count()
+    scrip_task: asyncio.Task[None] | None = None
+    if count == 0 and settings.auto_download_scrip_master:
+        async def _initial_scrip_download() -> None:
+            try:
+                await instrument_service.refresh_scrip_master(force=True)
+            except Exception as exc:
+                event_bus.emit_log("WARNING", "SCRIP_MASTER", f"Initial scrip master download skipped/failed: {exc}")
+        scrip_task = asyncio.create_task(_initial_scrip_download())
+
+    restored = await auth_service.startup_restore()
+    if restored is not None:
+        await marketdata_service.start()
+        try:
+            await portfolio_service.sync_orders()
+        except Exception as exc:
+            logger.warning("Initial order sync failed: %s", exc)
+
+    scheduler = AsyncIOScheduler(timezone=IST)
+    scheduler.add_job(
+        auth_service.rotate_if_possible,
+        CronTrigger(hour=6, minute=0, second=5, timezone=IST),
+        id="daily_token_rotation",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        lambda: instrument_service.refresh_scrip_master(force=True),
+        CronTrigger(hour=6, minute=5, second=0, timezone=IST),
+        id="daily_scrip_master_refresh",
+        replace_existing=True,
+    )
+    eod_hh, eod_mm = map(int, settings.auto_squareoff_ist.split(":"))
+    scheduler.add_job(
+        lambda: risk_engine.trigger_kill_switch(reason=f"Auto EOD Square-Off ({settings.auto_squareoff_ist} IST)", square_off_positions=True),
+        CronTrigger(hour=eod_hh, minute=eod_mm, second=0, day_of_week="mon-fri", timezone=IST),
+        id="daily_eod_squareoff",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        auth_service.publish_status,
+        "interval",
+        seconds=30,
+        id="session_status_tick",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        reconciliation_service.reconcile_now,
+        "interval",
+        minutes=2,
+        id="periodic_broker_reconciliation",
+        replace_existing=True,
+    )
+    scheduler.start()
+    event_bus.emit_log("INFO", "SYSTEM", "Sahi Algo Terminal backend started in PAPER mode.")
+
+    try:
+        yield
+    finally:
+        if scrip_task is not None and not scrip_task.done():
+            scrip_task.cancel()
+        await strategy_runner.stop_all_strategies()
+        scheduler.shutdown(wait=False)
+        await marketdata_service.stop()
+        await dispose_db()
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(
+        title="Sahi Algorithmic Trading Platform",
+        version="0.4.0",
+        lifespan=lifespan,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    app.include_router(auth.router)
+    app.include_router(account.router)
+    app.include_router(portfolio.router)
+    app.include_router(orders.router)
+    app.include_router(marketdata.router)
+    app.include_router(strategies.router)
+    app.include_router(backtest.router)
+    app.include_router(risk.router)
+    app.include_router(reports.router)
+    app.include_router(settings_api.router)
+    app.include_router(ws_relay.router)
+
+    @app.get("/api/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    return app
+
+
+app = create_app()

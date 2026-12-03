@@ -1,0 +1,252 @@
+"""ORM table definitions for instruments, orders, trades, strategies, risk, and audit logs."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from sqlalchemy import Boolean, DateTime, Float, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.database import Base
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Instrument(Base):
+    """Cached Sahi scrip master instrument row (prices stored in rupees)."""
+
+    __tablename__ = "instruments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    isin: Mapped[str] = mapped_column(String(32), default="", index=True)
+    symbol: Mapped[str] = mapped_column(String(64), default="", index=True)
+    company_name: Mapped[str] = mapped_column(String(200), default="", index=True)
+    series: Mapped[str] = mapped_column(String(16), default="")
+    underlying_symbol: Mapped[str] = mapped_column(String(64), default="", index=True)
+    exchange: Mapped[str] = mapped_column(String(16), default="")
+    segment: Mapped[str] = mapped_column(String(16), default="", index=True)
+    token: Mapped[int] = mapped_column(Integer, default=0)
+    instrument_type: Mapped[str] = mapped_column(String(24), default="", index=True)
+    option_type: Mapped[str] = mapped_column(String(8), default="")
+    expiry_date: Mapped[str] = mapped_column(String(16), default="")
+    strike_price: Mapped[float] = mapped_column(Float, default=0.0)
+    lot_size: Mapped[int] = mapped_column(Integer, default=1)
+    tick_size: Mapped[float] = mapped_column(Float, default=0.05)
+    freeze_quantity: Mapped[int] = mapped_column(Integer, default=0)
+    price_precision: Mapped[int] = mapped_column(Integer, default=2)
+    price_multiplier: Mapped[float] = mapped_column(Float, default=1.0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+    __table_args__ = (
+        Index("ix_instruments_segment_symbol", "segment", "symbol"),
+        Index("ix_instruments_underlying_expiry", "underlying_symbol", "expiry_date"),
+    )
+
+
+class SessionMeta(Base):
+    """Non-secret metadata about the active Sahi session."""
+
+    __tablename__ = "session_meta"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    key_id: Mapped[str] = mapped_column(String(64), index=True)
+    key_type: Mapped[str] = mapped_column(String(16), default="REGULAR")
+    user_id: Mapped[str] = mapped_column(String(64), default="")
+    user_name: Mapped[str] = mapped_column(String(128), default="")
+    scopes: Mapped[str] = mapped_column(Text, default="")
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_mint_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class OrderRecord(Base):
+    """Local persisted order lifecycle record (all prices in rupees)."""
+
+    __tablename__ = "orders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    order_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    exchange_order_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    signal_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    strategy_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    execution_mode: Mapped[str] = mapped_column(String(16), default="PAPER", index=True)
+    exchange_segment: Mapped[str] = mapped_column(String(16))
+    symbol: Mapped[str] = mapped_column(String(64), index=True)
+    txn_type: Mapped[str] = mapped_column(String(4))
+    order_type: Mapped[str] = mapped_column(String(16))
+    product: Mapped[str] = mapped_column(String(4))
+    validity: Mapped[str] = mapped_column(String(8), default="DAY")
+    variant: Mapped[str] = mapped_column(String(16), default="REGULAR")
+    qty: Mapped[int] = mapped_column(Integer)
+    filled_qty: Mapped[int] = mapped_column(Integer, default=0)
+    disclosed_qty: Mapped[int] = mapped_column(Integer, default=0)
+    price: Mapped[float] = mapped_column(Float, default=0.0)
+    trigger_price: Mapped[float] = mapped_column(Float, default=0.0)
+    avg_price: Mapped[float] = mapped_column(Float, default=0.0)
+    status: Mapped[str] = mapped_column(String(24), default="Open", index=True)
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at_ms: Mapped[int] = mapped_column(Integer, default=0)
+    placed_at_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_modified_at_ms: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+class TradeRecord(Base):
+    """Individual fill / trade execution record (prices in rupees)."""
+
+    __tablename__ = "trades"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    exchange_trade_id: Mapped[str] = mapped_column(String(64), index=True)
+    order_id: Mapped[str] = mapped_column(String(64), index=True)
+    exchange_order_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    execution_mode: Mapped[str] = mapped_column(String(16), default="PAPER", index=True)
+    exchange_segment: Mapped[str] = mapped_column(String(16))
+    symbol: Mapped[str] = mapped_column(String(64), index=True)
+    txn_type: Mapped[str] = mapped_column(String(4))
+    product: Mapped[str] = mapped_column(String(4))
+    qty: Mapped[int] = mapped_column(Integer)
+    price: Mapped[float] = mapped_column(Float)
+    charges: Mapped[float] = mapped_column(Float, default=0.0)
+    traded_at_ms: Mapped[int] = mapped_column(Integer, default=0)
+    strategy_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("order_id", "exchange_trade_id", name="uq_trade_order_exchange_id"),
+    )
+
+
+class WatchlistItem(Base):
+    """User watchlist entries referencing Sahi instrument_id."""
+
+    __tablename__ = "watchlist_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    watchlist_name: Mapped[str] = mapped_column(String(64), default="Default", index=True)
+    instrument_id: Mapped[int] = mapped_column(Integer, index=True)
+    symbol: Mapped[str] = mapped_column(String(64))
+    exchange_segment: Mapped[str] = mapped_column(String(16))
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+
+    __table_args__ = (
+        UniqueConstraint("watchlist_name", "instrument_id", name="uq_watchlist_instrument"),
+    )
+
+
+class Strategy(Base):
+    """User or template-cloned trading strategy definition."""
+
+    __tablename__ = "strategies"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(128), index=True)
+    description: Mapped[str] = mapped_column(Text, default="")
+    kind: Mapped[str] = mapped_column(String(16), default="VISUAL")  # VISUAL | PYTHON
+    status: Mapped[str] = mapped_column(String(16), default="STOPPED", index=True)  # RUNNING | PAUSED | STOPPED
+    timeframe: Mapped[str] = mapped_column(String(8), default="5m")
+    symbols_json: Mapped[str] = mapped_column(Text, default="[]")  # [{instrument_id, symbol, exchange_segment}]
+    direction: Mapped[str] = mapped_column(String(16), default="BOTH")  # LONG | SHORT | BOTH
+    entry_order_type: Mapped[str] = mapped_column(String(16), default="MKT")
+    product: Mapped[str] = mapped_column(String(4), default="I")
+    params_json: Mapped[str] = mapped_column(Text, default="{}")
+    rules_json: Mapped[str] = mapped_column(Text, default="{}")
+    python_code: Mapped[str] = mapped_column(Text, default="")
+    sizing_json: Mapped[str] = mapped_column(Text, default='{"mode":"fixed_qty","qty":1}')
+    exit_config_json: Mapped[str] = mapped_column(Text, default="{}")
+    active_version: Mapped[int] = mapped_column(Integer, default=1)
+    realised_pnl: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+class StrategyVersion(Base):
+    """Immutable snapshot of each saved strategy revision."""
+
+    __tablename__ = "strategy_versions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    strategy_id: Mapped[int] = mapped_column(Integer, index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    params_json: Mapped[str] = mapped_column(Text, default="{}")
+    rules_json: Mapped[str] = mapped_column(Text, default="{}")
+    python_code: Mapped[str] = mapped_column(Text, default="")
+    sizing_json: Mapped[str] = mapped_column(Text, default="{}")
+    exit_config_json: Mapped[str] = mapped_column(Text, default="{}")
+    note: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class StrategySignal(Base):
+    """Logged signals emitted by strategies."""
+
+    __tablename__ = "strategy_signals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    signal_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    strategy_id: Mapped[int] = mapped_column(Integer, index=True)
+    symbol: Mapped[str] = mapped_column(String(64), index=True)
+    txn_type: Mapped[str] = mapped_column(String(4))
+    qty: Mapped[int] = mapped_column(Integer)
+    price: Mapped[float] = mapped_column(Float, default=0.0)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(24), default="EXECUTED")
+    order_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class AuditLog(Base):
+    """Full audit trail of signals, orders, risk rejections, and system events."""
+
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+    level: Mapped[str] = mapped_column(String(16), default="INFO", index=True)
+    category: Mapped[str] = mapped_column(String(32), default="SYSTEM", index=True)
+    execution_mode: Mapped[str] = mapped_column(String(16), default="PAPER")
+    message: Mapped[str] = mapped_column(Text)
+    details_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class AppSetting(Base):
+    """Key-value persisted application settings (non-secret)."""
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    value_json: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+class BacktestRun(Base):
+    """Persisted historical backtest summary."""
+
+    __tablename__ = "backtest_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    strategy_name: Mapped[str] = mapped_column(String(128), index=True)
+    symbol: Mapped[str] = mapped_column(String(64))
+    timeframe: Mapped[str] = mapped_column(String(8))
+    total_return_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    sharpe_ratio: Mapped[float] = mapped_column(Float, default=0.0)
+    max_drawdown_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    win_rate_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    total_trades: Mapped[int] = mapped_column(Integer, default=0)
+    metrics_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class JournalEntry(Base):
+    """Trader journal notes and tags for trade reviews."""
+
+    __tablename__ = "journal_entries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    symbol: Mapped[str] = mapped_column(String(64), default="", index=True)
+    trade_date: Mapped[str] = mapped_column(String(32), default="")
+    pnl: Mapped[float] = mapped_column(Float, default=0.0)
+    tags: Mapped[str] = mapped_column(String(200), default="")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

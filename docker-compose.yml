@@ -1,0 +1,44 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: sahi-terminal-backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - APP_HOST=0.0.0.0
+      - APP_PORT=8000
+    volumes:
+      - ./data:/app/data
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: sahi-terminal-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["postgres"]
+    container_name: sahi-terminal-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: sahi_terminal
+      POSTGRES_USER: sahi
+      POSTGRES_PASSWORD: sahi_changeme
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+
+volumes:
+  pgdata:

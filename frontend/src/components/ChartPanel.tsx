@@ -1,0 +1,301 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  CandlestickSeries,
+  ColorType,
+  createChart,
+  createSeriesMarkers,
+  HistogramSeries,
+  LineSeries,
+  type IChartApi,
+  type ISeriesApi,
+  type SeriesMarker,
+  type Time,
+  type UTCTimestamp,
+} from "lightweight-charts";
+import { api } from "../api/client";
+import { useTerminalStore } from "../store/useTerminalStore";
+import type { Candle, Timeframe } from "../types/trading";
+
+const TIMEFRAMES: Timeframe[] = ["1s", "1m", "3m", "5m", "15m", "30m", "1h", "1d"];
+
+function computeEma(candles: Candle[], period: number): { time: UTCTimestamp; value: number }[] {
+  if (candles.length === 0) return [];
+  const k = 2 / (period + 1);
+  let ema = candles[0].close;
+  return candles.map((c, idx) => {
+    ema = idx === 0 ? c.close : c.close * k + ema * (1 - k);
+    return { time: Math.floor(c.timestamp / 1000) as UTCTimestamp, value: Number(ema.toFixed(2)) };
+  });
+}
+
+export function ChartPanel() {
+  const { activeSymbol, theme, liveCandle, orders, openOrderTicket, ticks } = useTerminalStore();
+
+  const [timeframe, setTimeframe] = useState<Timeframe>("5m");
+  const [showEma, setShowEma] = useState(true);
+  const [candles, setCandles] = useState<Candle[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const volSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const ema9Ref = useRef<ISeriesApi<"Line"> | null>(null);
+  const ema21Ref = useRef<ISeriesApi<"Line"> | null>(null);
+
+  // Load candles on instrument / timeframe change
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      setLoading(true);
+      try {
+        const res = await api.getCandles(activeSymbol.instrument_id, timeframe, timeframe === "1d" ? 180 : 5);
+        if (!cancelled) {
+          setCandles(res.candles);
+        }
+      } catch {
+        if (!cancelled) setCandles([]);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSymbol.instrument_id, timeframe]);
+
+  // Create & configure TradingView Lightweight Chart
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const isDark = theme === "dark";
+    const chart = createChart(el, {
+      layout: {
+        background: { type: ColorType.Solid, color: isDark ? "#131722" : "#FFFFFF" },
+        textColor: isDark ? "#94A3B8" : "#334155",
+      },
+      grid: {
+        vertLines: { color: isDark ? "#1E222D" : "#F1F5F9" },
+        horzLines: { color: isDark ? "#1E222D" : "#F1F5F9" },
+      },
+      timeScale: {
+        timeVisible: true,
+        secondsVisible: timeframe === "1s",
+        borderColor: isDark ? "#1E222D" : "#E2E8F0",
+      },
+      rightPriceScale: {
+        borderColor: isDark ? "#1E222D" : "#E2E8F0",
+      },
+      crosshair: { mode: 0 },
+      width: el.clientWidth,
+      height: el.clientHeight || 360,
+    });
+
+    const cSeries = chart.addSeries(CandlestickSeries, {
+      upColor: "#10B981",
+      downColor: "#EF4444",
+      borderVisible: false,
+      wickUpColor: "#10B981",
+      wickDownColor: "#EF4444",
+    });
+
+    const vSeries = chart.addSeries(HistogramSeries, {
+      priceFormat: { type: "volume" },
+      priceScaleId: "volume",
+    });
+    chart.priceScale("volume").applyOptions({
+      scaleMargins: { top: 0.8, bottom: 0 },
+    });
+
+    const e9 = chart.addSeries(LineSeries, { color: "#38BDF8", lineWidth: 1, title: "EMA 9" });
+    const e21 = chart.addSeries(LineSeries, { color: "#F59E0B", lineWidth: 1, title: "EMA 21" });
+
+    chartRef.current = chart;
+    candleSeriesRef.current = cSeries;
+    volSeriesRef.current = vSeries;
+    ema9Ref.current = e9;
+    ema21Ref.current = e21;
+
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        chart.applyOptions({
+          width: entry.contentRect.width,
+          height: entry.contentRect.height,
+        });
+      }
+    });
+    ro.observe(el);
+
+    return () => {
+      ro.disconnect();
+      chart.remove();
+      chartRef.current = null;
+    };
+  }, [theme, timeframe]);
+
+  // Populate series + order markers when candles or orders update
+  useEffect(() => {
+    const cSeries = candleSeriesRef.current;
+    const vSeries = volSeriesRef.current;
+    const e9 = ema9Ref.current;
+    const e21 = ema21Ref.current;
+    if (!cSeries || !vSeries || !e9 || !e21) return;
+
+    const cData = candles.map((c) => ({
+      time: Math.floor(c.timestamp / 1000) as UTCTimestamp,
+      open: c.open,
+      high: c.high,
+      low: c.low,
+      close: c.close,
+    }));
+    const vData = candles.map((c) => ({
+      time: Math.floor(c.timestamp / 1000) as UTCTimestamp,
+      value: c.volume,
+      color: c.close >= c.open ? "rgba(16,185,129,0.35)" : "rgba(239,68,68,0.35)",
+    }));
+
+    cSeries.setData(cData);
+    vSeries.setData(vData);
+
+    if (showEma) {
+      e9.setData(computeEma(candles, 9));
+      e21.setData(computeEma(candles, 21));
+    } else {
+      e9.setData([]);
+      e21.setData([]);
+    }
+
+    // Overlay filled order markers for the active symbol
+    const markers: SeriesMarker<Time>[] = orders
+      .filter((o) => o.symbol === activeSymbol.symbol && o.status === "Completed" && o.created_at > 0)
+      .map((o) => ({
+        time: Math.floor(o.created_at / 1000) as UTCTimestamp,
+        position: o.txn_type === "B" ? ("belowBar" as const) : ("aboveBar" as const),
+        color: o.txn_type === "B" ? "#10B981" : "#EF4444",
+        shape: o.txn_type === "B" ? ("arrowUp" as const) : ("arrowDown" as const),
+        text: `${o.txn_type} ${o.filled_qty} @ ${o.avg_price.toFixed(1)}`,
+      }))
+      .sort((a, b) => Number(a.time) - Number(b.time));
+
+    createSeriesMarkers(cSeries, markers);
+  }, [candles, orders, activeSymbol.symbol, showEma]);
+
+  // Apply real-time WebSocket candle updates
+  useEffect(() => {
+    if (!liveCandle) return;
+    if (
+      liveCandle.instrument_id !== activeSymbol.instrument_id ||
+      liveCandle.timeframe !== timeframe
+    ) {
+      return;
+    }
+    const c = liveCandle.candle;
+    const t = Math.floor(c.timestamp / 1000) as UTCTimestamp;
+    candleSeriesRef.current?.update({
+      time: t,
+      open: c.open,
+      high: c.high,
+      low: c.low,
+      close: c.close,
+    });
+    volSeriesRef.current?.update({
+      time: t,
+      value: c.volume,
+      color: c.close >= c.open ? "rgba(16,185,129,0.35)" : "rgba(239,68,68,0.35)",
+    });
+  }, [liveCandle, activeSymbol.instrument_id, timeframe]);
+
+  const ltp = ticks[activeSymbol.instrument_id]?.last_trade_price ?? candles[candles.length - 1]?.close ?? 0;
+
+  return (
+    <div className="flex flex-col rounded-md border border-slate-200 bg-white dark:border-[#1E222D] dark:bg-[#131722]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-2 dark:border-[#1E222D]">
+        <div className="flex items-center gap-2.5">
+          <span className="text-xs font-bold">{activeSymbol.symbol}</span>
+          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-[#1E222D] dark:text-slate-400">
+            {activeSymbol.exchange_segment}
+          </span>
+          {ltp > 0 && (
+            <span className="font-mono text-xs font-bold tabular-nums text-emerald-400">
+              ₹{ltp.toFixed(2)}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1">
+          {TIMEFRAMES.map((tf) => (
+            <button
+              key={tf}
+              onClick={() => setTimeframe(tf)}
+              className={`rounded px-2 py-0.5 text-[11px] font-semibold transition ${
+                timeframe === tf
+                  ? "bg-blue-600 text-white"
+                  : "text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-[#1E222D]"
+              }`}
+            >
+              {tf}
+            </button>
+          ))}
+          <button
+            onClick={() => setShowEma(!showEma)}
+            className={`ml-2 rounded border px-2 py-0.5 text-[10px] font-semibold ${
+              showEma
+                ? "border-sky-500/40 bg-sky-500/15 text-sky-400"
+                : "border-slate-300 text-slate-400 dark:border-[#1E222D]"
+            }`}
+          >
+            EMA 9/21
+          </button>
+          <button
+            onClick={() =>
+              openOrderTicket({
+                exchange_segment: activeSymbol.exchange_segment,
+                symbol: activeSymbol.symbol,
+                instrument_id: activeSymbol.instrument_id,
+                txn_type: "B",
+                qty: activeSymbol.lot_size ?? 1,
+                lot_size: activeSymbol.lot_size,
+                price: ltp,
+              })
+            }
+            className="ml-2 rounded bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-emerald-500"
+          >
+            Buy (B)
+          </button>
+          <button
+            onClick={() =>
+              openOrderTicket({
+                exchange_segment: activeSymbol.exchange_segment,
+                symbol: activeSymbol.symbol,
+                instrument_id: activeSymbol.instrument_id,
+                txn_type: "S",
+                qty: activeSymbol.lot_size ?? 1,
+                lot_size: activeSymbol.lot_size,
+                price: ltp,
+              })
+            }
+            className="rounded bg-red-600 px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-red-500"
+          >
+            Sell (S)
+          </button>
+        </div>
+      </div>
+
+      <div className="relative h-[360px] w-full">
+        <div ref={containerRef} className="h-full w-full" />
+        {loading && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20 text-xs text-slate-300">
+            Loading candles...
+          </div>
+        )}
+        {!loading && candles.length === 0 && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-slate-500">
+            No candle history yet for {activeSymbol.symbol}. Connect Sahi or wait for live ticks.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

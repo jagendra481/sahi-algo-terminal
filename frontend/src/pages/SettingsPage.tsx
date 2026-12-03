@@ -1,0 +1,342 @@
+import { useEffect, useState } from "react";
+import { Bell, Download, Globe, Plus, RefreshCw, Save } from "lucide-react";
+import { api, ApiError } from "../api/client";
+import { LogConsole } from "../components/LogConsole";
+import { useTerminalStore } from "../store/useTerminalStore";
+
+export function SettingsPage() {
+  const { session, setShowLoginModal, addToast } = useTerminalStore();
+
+  const [tgToken, setTgToken] = useState("");
+  const [tgChat, setTgChat] = useState("");
+  const [smtpHost, setSmtpHost] = useState("");
+  const [smtpPort, setSmtpPort] = useState(587);
+  const [smtpUser, setSmtpUser] = useState("");
+  const [smtpPass, setSmtpPass] = useState("");
+  const [smtpTo, setSmtpTo] = useState("");
+  const [egressIp, setEgressIp] = useState<string | null>(null);
+
+  useEffect(() => {
+    api
+      .getSettings()
+      .then((res) => {
+        const a = res.alerts;
+        setTgChat(String(a.telegram_chat_id ?? ""));
+        setSmtpHost(String(a.smtp_host ?? ""));
+        setSmtpPort(Number(a.smtp_port ?? 587));
+        setSmtpUser(String(a.smtp_user ?? ""));
+        setSmtpTo(String(a.smtp_to_email ?? ""));
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleSaveAlerts = async () => {
+    try {
+      await api.updateSettings({
+        alerts: {
+          telegram_bot_token: tgToken || undefined,
+          telegram_chat_id: tgChat,
+          smtp_host: smtpHost,
+          smtp_port: smtpPort,
+          smtp_user: smtpUser,
+          smtp_password: smtpPass || undefined,
+          smtp_to_email: smtpTo,
+        },
+      });
+      setTgToken("");
+      setSmtpPass("");
+      addToast({ type: "success", title: "Notification Settings Saved" });
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : "Save failed";
+      addToast({ type: "error", title: "Settings Error", message: msg });
+    }
+  };
+
+  const handleTestAlert = async () => {
+    const res = await api.testAlert();
+    addToast({
+      type: "info",
+      title: "Test Alert Dispatched",
+      message: `Telegram: ${res.dispatched.telegram} | Email: ${res.dispatched.email}`,
+    });
+  };
+
+  const handleDetectIp = async () => {
+    const res = await fetch("/api/settings/egress-ip").then((r) => r.json());
+    setEgressIp(res.ip ?? "Unavailable");
+  };
+
+  const handleReconcile = async () => {
+    const res = await fetch("/api/portfolio/reconcile", { method: "POST" }).then((r) => r.json());
+    addToast({
+      type: "info",
+      title: res.ran ? "Reconciliation Complete" : "Reconciliation Skipped",
+      message: res.ran ? `Mismatches: ${res.discrepancies.length}` : res.reason,
+    });
+  };
+
+  return (
+    <div className="space-y-3 text-xs">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <div className="rounded-md border border-slate-200 bg-white p-4 dark:border-[#1E222D] dark:bg-[#131722]">
+          <h3 className="font-bold uppercase tracking-wider text-slate-400">
+            Sahi Broker Session, Static IP & Reconciliation
+          </h3>
+          <div className="mt-3 space-y-2">
+            <div>Key ID: <span className="font-mono">{session?.key_id ?? "Not connected"}</span></div>
+            <div>Key Type: <span className="font-mono">{session?.key_type ?? "REGULAR"}</span></div>
+            <div>Scopes: <span className="font-mono text-slate-400">{session?.scopes?.join(", ") || "—"}</span></div>
+            <div>
+              Static IP Status:{" "}
+              {session?.static_ip_error ? (
+                <span className="text-red-400">{session.static_ip_error}</span>
+              ) : (
+                <span className="text-emerald-400">No IP rejection recorded</span>
+              )}
+            </div>
+            {egressIp && (
+              <div>
+                Detected Egress IP: <span className="font-mono font-bold text-blue-400">{egressIp}</span>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2 pt-2">
+              <button
+                onClick={() => setShowLoginModal(true)}
+                className="rounded bg-blue-600 px-3 py-1.5 font-semibold text-white"
+              >
+                Update / Re-login
+              </button>
+              <button
+                onClick={handleDetectIp}
+                className="flex items-center gap-1 rounded border border-[#1E222D] px-3 py-1.5"
+              >
+                <Globe className="h-3.5 w-3.5" /> Check Egress IP
+              </button>
+              <button
+                onClick={handleReconcile}
+                className="flex items-center gap-1 rounded border border-[#1E222D] px-3 py-1.5"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> Reconcile Positions
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-md border border-slate-200 bg-white p-4 dark:border-[#1E222D] dark:bg-[#131722]">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold uppercase tracking-wider text-slate-400">
+              Notification Channels (Telegram & Email)
+            </h3>
+            <div className="flex gap-1.5">
+              <button
+                onClick={handleTestAlert}
+                className="flex items-center gap-1 rounded border border-[#1E222D] px-2.5 py-1"
+              >
+                <Bell className="h-3 w-3" /> Test
+              </button>
+              <button
+                onClick={handleSaveAlerts}
+                className="flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white"
+              >
+                <Save className="h-3 w-3" /> Save
+              </button>
+            </div>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <input
+              type="password"
+              placeholder="Telegram Bot Token"
+              value={tgToken}
+              onChange={(e) => setTgToken(e.target.value)}
+              className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1.5"
+            />
+            <input
+              type="text"
+              placeholder="Telegram Chat ID"
+              value={tgChat}
+              onChange={(e) => setTgChat(e.target.value)}
+              className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1.5"
+            />
+            <input
+              type="text"
+              placeholder="SMTP Host (smtp.gmail.com)"
+              value={smtpHost}
+              onChange={(e) => setSmtpHost(e.target.value)}
+              className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1.5"
+            />
+            <input
+              type="number"
+              placeholder="SMTP Port"
+              value={smtpPort}
+              onChange={(e) => setSmtpPort(Number(e.target.value))}
+              className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1.5"
+            />
+            <input
+              type="text"
+              placeholder="SMTP User"
+              value={smtpUser}
+              onChange={(e) => setSmtpUser(e.target.value)}
+              className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1.5"
+            />
+            <input
+              type="password"
+              placeholder="SMTP Password"
+              value={smtpPass}
+              onChange={(e) => setSmtpPass(e.target.value)}
+              className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1.5"
+            />
+            <input
+              type="email"
+              placeholder="Recipient Email"
+              value={smtpTo}
+              onChange={(e) => setSmtpTo(e.target.value)}
+              className="col-span-2 rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1.5"
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function LogsAndReportsPage() {
+  const [pnlReport, setPnlReport] = useState<{
+    daily: { period: string; pnl: number }[];
+    equity_curve: { date: string; day_pnl: number; cumulative_pnl: number }[];
+  } | null>(null);
+  const [journal, setJournal] = useState<
+    { id: number; symbol: string; trade_date: string; pnl: number; tags: string; notes: string }[]
+  >([]);
+  const [jSym, setJSym] = useState("RELIANCE");
+  const [jDate, setJDate] = useState(new Date().toISOString().slice(0, 10));
+  const [jPnl, setJPnl] = useState(0);
+  const [jTags, setJTags] = useState("breakout");
+  const [jNotes, setJNotes] = useState("");
+
+  const load = async () => {
+    try {
+      const [p, j] = await Promise.all([api.getPnlReport(), api.getJournal()]);
+      setPnlReport(p);
+      setJournal(j.entries);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const handleAddJournal = async () => {
+    await api.addJournal({ symbol: jSym, trade_date: jDate, pnl: jPnl, tags: jTags, notes: jNotes });
+    setJNotes("");
+    await load();
+  };
+
+  return (
+    <div className="space-y-3 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#1E222D] bg-[#131722] p-3">
+        <span className="font-bold uppercase tracking-wider text-slate-300">
+          Reports & Audit Exports
+        </span>
+        <div className="flex flex-wrap gap-2">
+          {(["csv", "xlsx", "pdf"] as const).map((fmt) => (
+            <a
+              key={fmt}
+              href={`/api/reports/export?format=${fmt}`}
+              className="flex items-center gap-1 rounded border border-[#1E222D] bg-[#0B0E14] px-2.5 py-1 hover:border-blue-500"
+            >
+              <Download className="h-3 w-3" /> Orders {fmt.toUpperCase()}
+            </a>
+          ))}
+          <a
+            href="/api/reports/audit-csv"
+            className="flex items-center gap-1 rounded border border-[#1E222D] bg-[#0B0E14] px-2.5 py-1 hover:border-blue-500"
+          >
+            <Download className="h-3 w-3" /> Audit CSV
+          </a>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <div className="rounded-md border border-[#1E222D] bg-[#131722] p-3">
+          <h4 className="mb-2 font-bold uppercase text-slate-400">
+            Day-wise P&L ({pnlReport?.daily.length ?? 0} days)
+          </h4>
+          <div className="max-h-48 overflow-y-auto divide-y divide-[#1E222D] font-mono">
+            {(pnlReport?.daily ?? []).length === 0 ? (
+              <div className="py-6 text-center text-slate-500">No closed trades yet.</div>
+            ) : (
+              pnlReport!.daily.map((d) => (
+                <div key={d.period} className="flex justify-between py-1.5">
+                  <span>{d.period}</span>
+                  <span className={d.pnl >= 0 ? "text-emerald-400" : "text-red-400"}>
+                    ₹{d.pnl.toFixed(2)}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-md border border-[#1E222D] bg-[#131722] p-3 space-y-2">
+          <h4 className="font-bold uppercase text-slate-400">Trade Journal</h4>
+          <div className="grid grid-cols-4 gap-1.5">
+            <input
+              value={jSym}
+              onChange={(e) => setJSym(e.target.value)}
+              placeholder="Symbol"
+              className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1"
+            />
+            <input
+              type="date"
+              value={jDate}
+              onChange={(e) => setJDate(e.target.value)}
+              className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1"
+            />
+            <input
+              type="number"
+              value={jPnl}
+              onChange={(e) => setJPnl(Number(e.target.value))}
+              placeholder="P&L ₹"
+              className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1 font-mono"
+            />
+            <input
+              value={jTags}
+              onChange={(e) => setJTags(e.target.value)}
+              placeholder="Tags"
+              className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1"
+            />
+          </div>
+          <div className="flex gap-2">
+            <input
+              value={jNotes}
+              onChange={(e) => setJNotes(e.target.value)}
+              placeholder="Setup notes, execution mistakes, lessons..."
+              className="flex-1 rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1"
+            />
+            <button
+              onClick={handleAddJournal}
+              className="flex items-center gap-1 rounded bg-blue-600 px-3 py-1 font-semibold text-white"
+            >
+              <Plus className="h-3 w-3" /> Add
+            </button>
+          </div>
+          <div className="max-h-32 overflow-y-auto divide-y divide-[#1E222D]">
+            {journal.map((e) => (
+              <div key={e.id} className="py-1.5">
+                <div className="flex justify-between font-semibold">
+                  <span>{e.symbol} · {e.trade_date} ({e.tags})</span>
+                  <span className={e.pnl >= 0 ? "text-emerald-400" : "text-red-400"}>₹{e.pnl}</span>
+                </div>
+                <div className="text-[11px] text-slate-400">{e.notes}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <LogConsole />
+    </div>
+  );
+}
