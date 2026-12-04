@@ -65,7 +65,7 @@ export function DashboardPage() {
         </div>
         <button
           onClick={() => setCustomizing(!customizing)}
-          className="flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-500 hover:text-slate-200 dark:border-[#1E222D] dark:bg-[#131722]"
+          className="flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 dark:border-[#1E222D] dark:bg-[#131722] dark:text-slate-400 dark:hover:text-slate-200"
           title="Customize Dashboard Layout"
         >
           <LayoutGrid className="h-3.5 w-3.5" />

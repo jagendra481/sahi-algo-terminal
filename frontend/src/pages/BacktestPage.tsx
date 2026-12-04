@@ -101,7 +101,7 @@ export function BacktestPage() {
       })
       .join(" ");
     return (
-      <svg viewBox="0 0 600 150" className="h-40 w-full rounded bg-[#0B0E14] p-2">
+      <svg viewBox="0 0 600 150" className="h-40 w-full rounded border border-slate-200 bg-slate-50 p-2 dark:border-transparent dark:bg-[#0B0E14]">
         <polyline fill="none" stroke="#10B981" strokeWidth="2" points={pts} />
       </svg>
     );
@@ -131,17 +131,17 @@ export function BacktestPage() {
           </select>
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">Symbol</label>
-          <div className="rounded border border-[#1E222D] bg-[#0B0E14] px-3 py-1.5 font-semibold">
+          <label className="mb-1 block text-[11px] text-slate-600 dark:text-slate-400">Symbol</label>
+          <div className="rounded border border-slate-300 bg-slate-50 px-3 py-1.5 font-semibold text-slate-900 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100">
             {activeSymbol.symbol}
           </div>
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">Timeframe</label>
+          <label className="mb-1 block text-[11px] text-slate-600 dark:text-slate-400">Timeframe</label>
           <select
             value={timeframe}
             onChange={(e) => setTimeframe(e.target.value as Timeframe)}
-            className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1.5"
+            className="rounded border border-slate-300 bg-slate-50 px-2 py-1.5 text-slate-900 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
           >
             {["1m", "3m", "5m", "15m", "30m", "1h", "1d"].map((tf) => (
               <option key={tf} value={tf}>
@@ -151,32 +151,32 @@ export function BacktestPage() {
           </select>
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">Lookback Days</label>
+          <label className="mb-1 block text-[11px] text-slate-600 dark:text-slate-400">Lookback Days</label>
           <input
             type="number"
             min={1}
             max={365}
             value={days}
             onChange={(e) => setDays(Number(e.target.value))}
-            className="w-20 rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1.5 font-mono"
+            className="w-20 rounded border border-slate-300 bg-slate-50 px-2 py-1.5 font-mono text-slate-900 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
           />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">Capital (₹)</label>
+          <label className="mb-1 block text-[11px] text-slate-600 dark:text-slate-400">Capital (₹)</label>
           <input
             type="number"
             value={capital}
             onChange={(e) => setCapital(Number(e.target.value))}
-            className="w-28 rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1.5 font-mono"
+            className="w-28 rounded border border-slate-300 bg-slate-50 px-2 py-1.5 font-mono text-slate-900 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
           />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">Slippage (bps)</label>
+          <label className="mb-1 block text-[11px] text-slate-600 dark:text-slate-400">Slippage (bps)</label>
           <input
             type="number"
             value={slippageBps}
             onChange={(e) => setSlippageBps(Number(e.target.value))}
-            className="w-20 rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1.5 font-mono"
+            className="w-20 rounded border border-slate-300 bg-slate-50 px-2 py-1.5 font-mono text-slate-900 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
           />
         </div>
         <button
@@ -198,13 +198,13 @@ export function BacktestPage() {
             type="text"
             value={gridJson}
             onChange={(e) => setGridJson(e.target.value)}
-            className="flex-1 rounded border border-[#1E222D] bg-[#0B0E14] px-2.5 py-1 font-mono text-[11px]"
+            className="flex-1 rounded border border-slate-300 bg-slate-50 px-2.5 py-1 font-mono text-[11px] text-slate-900 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
           />
         </div>
         <button
           onClick={handleOptimize}
           disabled={running || !strategyId}
-          className="flex items-center gap-1 rounded border border-blue-500/40 bg-blue-500/15 px-3 py-1.5 font-semibold text-blue-400 hover:bg-blue-500/25 disabled:opacity-40"
+          className="flex items-center gap-1 rounded border border-blue-500/40 bg-blue-500/15 px-3 py-1.5 font-semibold text-blue-600 hover:bg-blue-500/25 disabled:opacity-40 dark:text-blue-400"
         >
           <FlaskConical className="h-3.5 w-3.5" />
           Optimize Grid
@@ -212,16 +212,16 @@ export function BacktestPage() {
       </div>
 
       {optResult && (
-        <div className="space-y-2 rounded-md border border-[#1E222D] bg-[#131722] p-3">
+        <div className="space-y-2 rounded-md border border-slate-200 bg-white p-3 dark:border-[#1E222D] dark:bg-[#131722]">
           {optResult.overfitting_warnings.map((w, i) => (
-            <div key={i} className="flex items-center gap-2 rounded bg-amber-500/15 px-3 py-1.5 text-amber-400">
+            <div key={i} className="flex items-center gap-2 rounded bg-amber-500/15 px-3 py-1.5 text-amber-600 dark:text-amber-400">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               <span>{w}</span>
             </div>
           ))}
           <div className="overflow-x-auto">
             <table className="w-full text-left font-mono text-[11px]">
-              <thead className="border-b border-[#1E222D] text-[10px] uppercase text-slate-400">
+              <thead className="border-b border-slate-200 text-[10px] uppercase text-slate-500 dark:border-[#1E222D] dark:text-slate-400">
                 <tr>
                   <th className="py-1.5">Params</th>
                   <th className="text-right">Sharpe</th>
@@ -231,13 +231,13 @@ export function BacktestPage() {
                   <th className="text-right">Trades</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#1E222D]">
+              <tbody className="divide-y divide-slate-200 dark:divide-[#1E222D]">
                 {optResult.results.slice(0, 15).map((r, i) => (
                   <tr key={i}>
                     <td className="py-1">{JSON.stringify(r.params)}</td>
                     <td className="text-right">{String(r.sharpe_ratio)}</td>
                     <td className="text-right">{String(r.total_return_pct)}%</td>
-                    <td className="text-right text-red-400">{String(r.max_drawdown_pct)}%</td>
+                    <td className="text-right text-red-600 dark:text-red-400">{String(r.max_drawdown_pct)}%</td>
                     <td className="text-right">{String(r.win_rate_pct)}%</td>
                     <td className="text-right">{String(r.total_trades)}</td>
                   </tr>
@@ -265,28 +265,28 @@ export function BacktestPage() {
               ["Avg Loss", `₹${m.avg_loss}`],
               ["Total Trades", String(m.total_trades)],
             ].map(([label, val]) => (
-              <div key={label} className="rounded border border-[#1E222D] bg-[#131722] p-2.5">
-                <div className="text-[10px] uppercase text-slate-400">{label}</div>
+              <div key={label} className="rounded border border-slate-200 bg-white p-2.5 dark:border-[#1E222D] dark:bg-[#131722]">
+                <div className="text-[10px] uppercase text-slate-500 dark:text-slate-400">{label}</div>
                 <div className="mt-1 font-mono text-sm font-bold">{val}</div>
               </div>
             ))}
           </div>
 
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-            <div className="rounded border border-[#1E222D] bg-[#131722] p-3 lg:col-span-8">
-              <h4 className="mb-2 text-[11px] font-semibold uppercase text-slate-400">Equity Curve</h4>
+            <div className="rounded border border-slate-200 bg-white p-3 dark:border-[#1E222D] dark:bg-[#131722] lg:col-span-8">
+              <h4 className="mb-2 text-[11px] font-semibold uppercase text-slate-600 dark:text-slate-400">Equity Curve</h4>
               {renderEquitySvg()}
             </div>
-            <div className="rounded border border-[#1E222D] bg-[#131722] p-3 lg:col-span-4">
-              <h4 className="mb-2 text-[11px] font-semibold uppercase text-slate-400">Monthly Returns Heatmap</h4>
+            <div className="rounded border border-slate-200 bg-white p-3 dark:border-[#1E222D] dark:bg-[#131722] lg:col-span-4">
+              <h4 className="mb-2 text-[11px] font-semibold uppercase text-slate-600 dark:text-slate-400">Monthly Returns Heatmap</h4>
               <div className="grid grid-cols-3 gap-1.5">
                 {monthly.map((mr) => (
                   <div
                     key={`${mr.year}-${mr.month}`}
                     className={`rounded p-2 text-center font-mono text-[11px] ${
                       mr.return_pct >= 0
-                        ? "bg-emerald-500/20 text-emerald-400"
-                        : "bg-red-500/20 text-red-400"
+                        ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400"
+                        : "bg-red-500/20 text-red-700 dark:text-red-400"
                     }`}
                   >
                     <div>
@@ -299,12 +299,12 @@ export function BacktestPage() {
             </div>
           </div>
 
-          <div className="max-h-64 overflow-auto rounded border border-[#1E222D] bg-[#131722] p-3">
-            <h4 className="mb-2 text-[11px] font-semibold uppercase text-slate-400">
+          <div className="max-h-64 overflow-auto rounded border border-slate-200 bg-white p-3 dark:border-[#1E222D] dark:bg-[#131722]">
+            <h4 className="mb-2 text-[11px] font-semibold uppercase text-slate-600 dark:text-slate-400">
               Simulated Trade List ({result.trades.length})
             </h4>
             <table className="w-full text-left font-mono text-[11px]">
-              <thead className="border-b border-[#1E222D] text-[10px] uppercase text-slate-400">
+              <thead className="border-b border-slate-200 text-[10px] uppercase text-slate-500 dark:border-[#1E222D] dark:text-slate-400">
                 <tr>
                   <th className="py-1">Side</th>
                   <th className="text-right">Qty</th>
@@ -315,22 +315,22 @@ export function BacktestPage() {
                   <th>Reason</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#1E222D]">
+              <tbody className="divide-y divide-slate-200 dark:divide-[#1E222D]">
                 {result.trades.map((t, idx) => (
                   <tr key={idx}>
                     <td className="py-1">{String(t.side)}</td>
                     <td className="text-right">{String(t.qty)}</td>
                     <td className="text-right">{Number(t.entry_price).toFixed(2)}</td>
                     <td className="text-right">{Number(t.exit_price).toFixed(2)}</td>
-                    <td className="text-right text-slate-400">{Number(t.charges).toFixed(2)}</td>
+                    <td className="text-right text-slate-500 dark:text-slate-400">{Number(t.charges).toFixed(2)}</td>
                     <td
                       className={`text-right font-bold ${
-                        Number(t.net_pnl) >= 0 ? "text-emerald-400" : "text-red-400"
+                        Number(t.net_pnl) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"
                       }`}
                     >
                       {Number(t.net_pnl).toFixed(2)}
                     </td>
-                    <td className="text-slate-400">{String(t.reason)}</td>
+                    <td className="text-slate-600 dark:text-slate-400">{String(t.reason)}</td>
                   </tr>
                 ))}
               </tbody>

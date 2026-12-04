@@ -134,14 +134,14 @@ export function OrdersAndHoldingsPanel() {
                                 setEditPrice(o.price);
                                 setEditQty(o.qty);
                               }}
-                              className="rounded p-1 text-slate-400 hover:bg-[#1E222D] hover:text-blue-400"
+                              className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-blue-600 dark:hover:bg-[#1E222D] dark:hover:text-blue-400"
                               title="Modify order"
                             >
                               <Edit2 className="h-3 w-3" />
                             </button>
                             <button
                               onClick={() => handleCancel(o.order_id)}
-                              className="rounded p-1 text-slate-400 hover:bg-[#1E222D] hover:text-red-400"
+                              className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-red-600 dark:hover:bg-[#1E222D] dark:hover:text-red-400"
                               title="Cancel order"
                             >
                               <Trash2 className="h-3 w-3" />
@@ -258,34 +258,34 @@ export function OrdersAndHoldingsPanel() {
 
       {editingOrder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-xs rounded-lg border border-[#1E222D] bg-[#131722] p-4 text-xs text-slate-100">
+          <div className="w-full max-w-xs rounded-lg border border-slate-200 bg-white p-4 text-xs text-slate-900 shadow-2xl dark:border-[#1E222D] dark:bg-[#131722] dark:text-slate-100">
             <h4 className="font-bold">Modify {editingOrder.symbol}</h4>
             <div className="mt-3 space-y-2">
               <div>
-                <label className="block text-[11px] text-slate-400">Qty</label>
+                <label className="block text-[11px] text-slate-600 dark:text-slate-400">Qty</label>
                 <input
                   type="number"
                   min={1}
                   value={editQty}
                   onChange={(e) => setEditQty(Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1.5 font-mono"
+                  className="mt-1 w-full rounded border border-slate-300 bg-slate-50 px-2 py-1.5 font-mono text-slate-900 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400">Limit Price (₹)</label>
+                <label className="block text-[11px] text-slate-600 dark:text-slate-400">Limit Price (₹)</label>
                 <input
                   type="number"
                   step="0.05"
                   value={editPrice}
                   onChange={(e) => setEditPrice(Number(e.target.value))}
-                  className="mt-1 w-full rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1.5 font-mono"
+                  className="mt-1 w-full rounded border border-slate-300 bg-slate-50 px-2 py-1.5 font-mono text-slate-900 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
                 />
               </div>
             </div>
             <div className="mt-4 flex justify-end gap-2">
               <button
                 onClick={() => setEditingOrder(null)}
-                className="rounded border border-[#1E222D] px-3 py-1"
+                className="rounded border border-slate-300 px-3 py-1 text-slate-700 hover:bg-slate-100 dark:border-[#1E222D] dark:text-slate-200 dark:hover:bg-[#1E222D]"
               >
                 Cancel
               </button>

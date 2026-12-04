@@ -103,7 +103,7 @@ export function OptionChainPage() {
               className={`rounded px-2.5 py-1 text-xs font-semibold ${
                 underlyingSymbol === p.label.replace(" 50", "")
                   ? "bg-blue-600 text-white"
-                  : "border border-slate-300 text-slate-400 dark:border-[#1E222D]"
+                  : "border border-slate-300 text-slate-600 hover:bg-slate-100 dark:border-[#1E222D] dark:text-slate-400 dark:hover:bg-[#1E222D]"
               }`}
             >
               {p.label}
@@ -160,7 +160,7 @@ export function OptionChainPage() {
                 <th className="px-2 py-2">Delta</th>
                 <th className="px-2 py-2">Call LTP</th>
                 <th className="px-2 py-2">Trade CE</th>
-                <th className="bg-slate-200/50 px-3 py-2 font-bold text-slate-200 dark:bg-[#1E222D]">
+                <th className="bg-slate-200/70 px-3 py-2 font-bold text-slate-800 dark:bg-[#1E222D] dark:text-slate-200">
                   STRIKE
                 </th>
                 <th className="px-2 py-2">Trade PE</th>

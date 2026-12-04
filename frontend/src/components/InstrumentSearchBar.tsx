@@ -216,7 +216,7 @@ export function InstrumentSearchBar() {
                           )}
                           <button
                             onClick={() => handleOpenChart(r)}
-                            className="inline-flex items-center gap-0.5 rounded bg-slate-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300 hover:bg-slate-500/25"
+                            className="inline-flex items-center gap-0.5 rounded bg-slate-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-500/25 dark:text-slate-300"
                           >
                             <BarChart2 className="h-3 w-3" />
                             Chart

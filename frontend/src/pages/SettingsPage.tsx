@@ -108,13 +108,13 @@ export function SettingsPage() {
               </button>
               <button
                 onClick={handleDetectIp}
-                className="flex items-center gap-1 rounded border border-[#1E222D] px-3 py-1.5"
+                className="flex items-center gap-1 rounded border border-slate-300 px-3 py-1.5 hover:bg-slate-50 dark:border-[#1E222D] dark:hover:bg-[#1E222D]"
               >
                 <Globe className="h-3.5 w-3.5" /> Check Egress IP
               </button>
               <button
                 onClick={handleReconcile}
-                className="flex items-center gap-1 rounded border border-[#1E222D] px-3 py-1.5"
+                className="flex items-center gap-1 rounded border border-slate-300 px-3 py-1.5 hover:bg-slate-50 dark:border-[#1E222D] dark:hover:bg-[#1E222D]"
               >
                 <RefreshCw className="h-3.5 w-3.5" /> Reconcile Positions
               </button>
@@ -124,13 +124,13 @@ export function SettingsPage() {
 
         <div className="rounded-md border border-slate-200 bg-white p-4 dark:border-[#1E222D] dark:bg-[#131722]">
           <div className="flex items-center justify-between">
-            <h3 className="font-bold uppercase tracking-wider text-slate-400">
+            <h3 className="font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
               Notification Channels (Telegram & Email)
             </h3>
             <div className="flex gap-1.5">
               <button
                 onClick={handleTestAlert}
-                className="flex items-center gap-1 rounded border border-[#1E222D] px-2.5 py-1"
+                className="flex items-center gap-1 rounded border border-slate-300 px-2.5 py-1 hover:bg-slate-50 dark:border-[#1E222D] dark:hover:bg-[#1E222D]"
               >
                 <Bell className="h-3 w-3" /> Test
               </button>
@@ -148,49 +148,49 @@ export function SettingsPage() {
               placeholder="Telegram Bot Token"
               value={tgToken}
               onChange={(e) => setTgToken(e.target.value)}
-              className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1.5"
+              className="rounded border border-slate-300 bg-slate-50 px-2 py-1.5 text-slate-900 placeholder:text-slate-400 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
             />
             <input
               type="text"
               placeholder="Telegram Chat ID"
               value={tgChat}
               onChange={(e) => setTgChat(e.target.value)}
-              className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1.5"
+              className="rounded border border-slate-300 bg-slate-50 px-2 py-1.5 text-slate-900 placeholder:text-slate-400 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
             />
             <input
               type="text"
               placeholder="SMTP Host (smtp.gmail.com)"
               value={smtpHost}
               onChange={(e) => setSmtpHost(e.target.value)}
-              className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1.5"
+              className="rounded border border-slate-300 bg-slate-50 px-2 py-1.5 text-slate-900 placeholder:text-slate-400 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
             />
             <input
               type="number"
               placeholder="SMTP Port"
               value={smtpPort}
               onChange={(e) => setSmtpPort(Number(e.target.value))}
-              className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1.5"
+              className="rounded border border-slate-300 bg-slate-50 px-2 py-1.5 text-slate-900 placeholder:text-slate-400 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
             />
             <input
               type="text"
               placeholder="SMTP User"
               value={smtpUser}
               onChange={(e) => setSmtpUser(e.target.value)}
-              className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1.5"
+              className="rounded border border-slate-300 bg-slate-50 px-2 py-1.5 text-slate-900 placeholder:text-slate-400 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
             />
             <input
               type="password"
               placeholder="SMTP Password"
               value={smtpPass}
               onChange={(e) => setSmtpPass(e.target.value)}
-              className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1.5"
+              className="rounded border border-slate-300 bg-slate-50 px-2 py-1.5 text-slate-900 placeholder:text-slate-400 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
             />
             <input
               type="email"
               placeholder="Recipient Email"
               value={smtpTo}
               onChange={(e) => setSmtpTo(e.target.value)}
-              className="col-span-2 rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1.5"
+              className="col-span-2 rounded border border-slate-300 bg-slate-50 px-2 py-1.5 text-slate-900 placeholder:text-slate-400 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
             />
           </div>
         </div>
@@ -235,8 +235,8 @@ export function LogsAndReportsPage() {
 
   return (
     <div className="space-y-3 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#1E222D] bg-[#131722] p-3">
-        <span className="font-bold uppercase tracking-wider text-slate-300">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-white p-3 dark:border-[#1E222D] dark:bg-[#131722]">
+        <span className="font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
           Reports & Audit Exports
         </span>
         <div className="flex flex-wrap gap-2">
@@ -244,14 +244,14 @@ export function LogsAndReportsPage() {
             <a
               key={fmt}
               href={`/api/reports/export?format=${fmt}`}
-              className="flex items-center gap-1 rounded border border-[#1E222D] bg-[#0B0E14] px-2.5 py-1 hover:border-blue-500"
+              className="flex items-center gap-1 rounded border border-slate-300 bg-slate-50 px-2.5 py-1 text-slate-700 hover:border-blue-500 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-200"
             >
               <Download className="h-3 w-3" /> Orders {fmt.toUpperCase()}
             </a>
           ))}
           <a
             href="/api/reports/audit-csv"
-            className="flex items-center gap-1 rounded border border-[#1E222D] bg-[#0B0E14] px-2.5 py-1 hover:border-blue-500"
+            className="flex items-center gap-1 rounded border border-slate-300 bg-slate-50 px-2.5 py-1 text-slate-700 hover:border-blue-500 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-200"
           >
             <Download className="h-3 w-3" /> Audit CSV
           </a>
@@ -259,18 +259,18 @@ export function LogsAndReportsPage() {
       </div>
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        <div className="rounded-md border border-[#1E222D] bg-[#131722] p-3">
-          <h4 className="mb-2 font-bold uppercase text-slate-400">
+        <div className="rounded-md border border-slate-200 bg-white p-3 dark:border-[#1E222D] dark:bg-[#131722]">
+          <h4 className="mb-2 font-bold uppercase text-slate-600 dark:text-slate-400">
             Day-wise P&L ({pnlReport?.daily.length ?? 0} days)
           </h4>
-          <div className="max-h-48 overflow-y-auto divide-y divide-[#1E222D] font-mono">
+          <div className="max-h-48 overflow-y-auto divide-y divide-slate-200 font-mono dark:divide-[#1E222D]">
             {(pnlReport?.daily ?? []).length === 0 ? (
               <div className="py-6 text-center text-slate-500">No closed trades yet.</div>
             ) : (
               pnlReport!.daily.map((d) => (
                 <div key={d.period} className="flex justify-between py-1.5">
                   <span>{d.period}</span>
-                  <span className={d.pnl >= 0 ? "text-emerald-400" : "text-red-400"}>
+                  <span className={d.pnl >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}>
                     ₹{d.pnl.toFixed(2)}
                   </span>
                 </div>
@@ -279,33 +279,33 @@ export function LogsAndReportsPage() {
           </div>
         </div>
 
-        <div className="rounded-md border border-[#1E222D] bg-[#131722] p-3 space-y-2">
-          <h4 className="font-bold uppercase text-slate-400">Trade Journal</h4>
+        <div className="space-y-2 rounded-md border border-slate-200 bg-white p-3 dark:border-[#1E222D] dark:bg-[#131722]">
+          <h4 className="font-bold uppercase text-slate-600 dark:text-slate-400">Trade Journal</h4>
           <div className="grid grid-cols-4 gap-1.5">
             <input
               value={jSym}
               onChange={(e) => setJSym(e.target.value)}
               placeholder="Symbol"
-              className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1"
+              className="rounded border border-slate-300 bg-slate-50 px-2 py-1 text-slate-900 placeholder:text-slate-400 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
             />
             <input
               type="date"
               value={jDate}
               onChange={(e) => setJDate(e.target.value)}
-              className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1"
+              className="rounded border border-slate-300 bg-slate-50 px-2 py-1 text-slate-900 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
             />
             <input
               type="number"
               value={jPnl}
               onChange={(e) => setJPnl(Number(e.target.value))}
               placeholder="P&L ₹"
-              className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1 font-mono"
+              className="rounded border border-slate-300 bg-slate-50 px-2 py-1 font-mono text-slate-900 placeholder:text-slate-400 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
             />
             <input
               value={jTags}
               onChange={(e) => setJTags(e.target.value)}
               placeholder="Tags"
-              className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1"
+              className="rounded border border-slate-300 bg-slate-50 px-2 py-1 text-slate-900 placeholder:text-slate-400 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
             />
           </div>
           <div className="flex gap-2">
@@ -313,7 +313,7 @@ export function LogsAndReportsPage() {
               value={jNotes}
               onChange={(e) => setJNotes(e.target.value)}
               placeholder="Setup notes, execution mistakes, lessons..."
-              className="flex-1 rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-1"
+              className="flex-1 rounded border border-slate-300 bg-slate-50 px-2 py-1 text-slate-900 placeholder:text-slate-400 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
             />
             <button
               onClick={handleAddJournal}
@@ -322,7 +322,7 @@ export function LogsAndReportsPage() {
               <Plus className="h-3 w-3" /> Add
             </button>
           </div>
-          <div className="max-h-32 overflow-y-auto divide-y divide-[#1E222D]">
+          <div className="max-h-32 overflow-y-auto divide-y divide-slate-200 dark:divide-[#1E222D]">
             {journal.map((e) => (
               <div key={e.id} className="py-1.5">
                 <div className="flex justify-between font-semibold">

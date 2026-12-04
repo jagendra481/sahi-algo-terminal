@@ -286,7 +286,7 @@ export function ChartPanel() {
       <div className="relative h-[360px] w-full">
         <div ref={containerRef} className="h-full w-full" />
         {loading && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20 text-xs text-slate-300">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-white/60 text-xs text-slate-700 dark:bg-black/20 dark:text-slate-300">
             Loading candles...
           </div>
         )}

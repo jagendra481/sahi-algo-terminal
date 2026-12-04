@@ -34,7 +34,7 @@ export function ToastContainer() {
             </div>
             <button
               onClick={() => dismissToast(t.id)}
-              className="rounded p-0.5 text-slate-400 hover:text-slate-200"
+              className="rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
             >
               <X className="h-3.5 w-3.5" />
             </button>

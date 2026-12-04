@@ -25,7 +25,7 @@ export function LogConsole() {
               className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                 filter === lvl
                   ? "bg-blue-600/20 text-blue-400"
-                  : "text-slate-500 hover:text-slate-300"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-500 dark:hover:text-slate-300"
               }`}
             >
               {lvl}

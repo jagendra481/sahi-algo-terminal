@@ -41,14 +41,14 @@ export function WatchlistPanel() {
     const rows = Math.max(buys.length, sells.length, 5);
     return (
       <div className="p-2 text-[11px]">
-        <div className="mb-1 flex justify-between font-semibold text-slate-300">
+        <div className="mb-1 flex justify-between font-semibold text-slate-700 dark:text-slate-300">
           <span>Bid (Total: {tick.total_buy_qty ?? 0})</span>
           <span>Ask (Total: {tick.total_sell_qty ?? 0})</span>
         </div>
         <div className="grid grid-cols-2 gap-2 font-mono tabular-nums">
           <div className="space-y-0.5">
             {Array.from({ length: Math.min(5, rows) }).map((_, i) => (
-              <div key={i} className="flex justify-between text-emerald-400">
+              <div key={i} className="flex justify-between text-emerald-600 dark:text-emerald-400">
                 <span>{buys[i] ? buys[i].qty : "—"}</span>
                 <span>{buys[i] ? buys[i].price.toFixed(2) : "—"}</span>
               </div>
@@ -56,14 +56,14 @@ export function WatchlistPanel() {
           </div>
           <div className="space-y-0.5">
             {Array.from({ length: Math.min(5, rows) }).map((_, i) => (
-              <div key={i} className="flex justify-between text-red-400">
+              <div key={i} className="flex justify-between text-red-600 dark:text-red-400">
                 <span>{sells[i] ? sells[i].price.toFixed(2) : "—"}</span>
                 <span>{sells[i] ? sells[i].qty : "—"}</span>
               </div>
             ))}
           </div>
         </div>
-        <div className="mt-1 border-t border-[#1E222D] pt-1 text-[10px] text-slate-400">
+        <div className="mt-1 border-t border-slate-200 pt-1 text-[10px] text-slate-500 dark:border-[#1E222D] dark:text-slate-400">
           {item.symbol} · Vol: {(tick.volume_today ?? 0).toLocaleString()}
         </div>
       </div>
@@ -175,14 +175,14 @@ export function WatchlistPanel() {
                           exchange_segment: item.exchange_segment as "NSE" | "NFO" | "BSE" | "BFO",
                         })
                       }
-                      className="rounded p-1 text-slate-400 hover:bg-[#1E222D] hover:text-blue-400"
+                      className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-blue-600 dark:hover:bg-[#1E222D] dark:hover:text-blue-400"
                       title="Open Chart"
                     >
                       <BarChart2 className="h-3 w-3" />
                     </button>
                     <button
                       onClick={() => handleRemove(item.instrument_id)}
-                      className="rounded p-1 text-slate-400 hover:bg-[#1E222D] hover:text-red-400"
+                      className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-red-600 dark:hover:bg-[#1E222D] dark:hover:text-red-400"
                       title="Remove"
                     >
                       <Trash2 className="h-3 w-3" />
@@ -196,7 +196,7 @@ export function WatchlistPanel() {
       </div>
 
       {hoveredItem && (
-        <div className="border-t border-slate-200 bg-slate-950/95 text-slate-100 dark:border-[#1E222D]">
+        <div className="border-t border-slate-200 bg-slate-50 text-slate-900 dark:border-[#1E222D] dark:bg-slate-950/95 dark:text-slate-100">
           {renderDepthTooltip(hoveredItem, ticks[hoveredItem.instrument_id] ?? hoveredItem.tick ?? undefined)}
         </div>
       )}

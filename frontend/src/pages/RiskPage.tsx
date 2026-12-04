@@ -125,30 +125,30 @@ export function RiskPage() {
             </div>
           ))}
           <div>
-            <label className="mb-1 block text-[11px] text-slate-400">Trading Start (IST)</label>
+            <label className="mb-1 block text-[11px] text-slate-600 dark:text-slate-400">Trading Start (IST)</label>
             <input
               type="text"
               value={String(limits.trading_start_ist ?? "09:15")}
               onChange={(e) => setLimits({ ...limits, trading_start_ist: e.target.value })}
-              className="w-full rounded border border-[#1E222D] bg-[#0B0E14] px-2.5 py-1.5 font-mono"
+              className="w-full rounded border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-slate-900 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] text-slate-400">Trading End (IST)</label>
+            <label className="mb-1 block text-[11px] text-slate-600 dark:text-slate-400">Trading End (IST)</label>
             <input
               type="text"
               value={String(limits.trading_end_ist ?? "15:25")}
               onChange={(e) => setLimits({ ...limits, trading_end_ist: e.target.value })}
-              className="w-full rounded border border-[#1E222D] bg-[#0B0E14] px-2.5 py-1.5 font-mono"
+              className="w-full rounded border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-slate-900 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] text-slate-400">Auto Square-Off (IST)</label>
+            <label className="mb-1 block text-[11px] text-slate-600 dark:text-slate-400">Auto Square-Off (IST)</label>
             <input
               type="text"
               value={String(limits.auto_squareoff_ist ?? "15:15")}
               onChange={(e) => setLimits({ ...limits, auto_squareoff_ist: e.target.value })}
-              className="w-full rounded border border-[#1E222D] bg-[#0B0E14] px-2.5 py-1.5 font-mono"
+              className="w-full rounded border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-slate-900 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
             />
           </div>
           <label className="flex items-center gap-2 pt-5">
@@ -163,10 +163,10 @@ export function RiskPage() {
       </div>
 
       <div className="rounded-md border border-slate-200 bg-white p-4 dark:border-[#1E222D] dark:bg-[#131722]">
-        <h3 className="mb-2 font-bold uppercase tracking-wider text-slate-400">
+        <h3 className="mb-2 font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
           Risk Rejections Log ({rejections.length})
         </h3>
-        <div className="max-h-60 overflow-y-auto divide-y divide-[#1E222D] font-mono text-[11px]">
+        <div className="max-h-60 overflow-y-auto divide-y divide-slate-200 font-mono text-[11px] dark:divide-[#1E222D]">
           {rejections.length === 0 ? (
             <div className="py-4 text-center text-slate-500">No risk rejections recorded.</div>
           ) : (

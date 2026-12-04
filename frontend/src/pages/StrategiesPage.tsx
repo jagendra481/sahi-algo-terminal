@@ -299,13 +299,13 @@ export function StrategiesPage() {
                   </button>
                   <button
                     onClick={() => handleLifecycle(s.id, "stop")}
-                    className="flex items-center gap-1 rounded bg-slate-500/20 px-2 py-0.5 text-[10px] font-semibold text-slate-300 hover:bg-slate-500/30"
+                    className="flex items-center gap-1 rounded bg-slate-500/20 px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-500/30 dark:text-slate-300"
                   >
                     <Square className="h-3 w-3" /> Stop
                   </button>
                   <button
                     onClick={() => handleLifecycle(s.id, "square-off")}
-                    className="ml-auto rounded bg-red-600/20 px-2 py-0.5 text-[10px] font-semibold text-red-400 hover:bg-red-600/30"
+                    className="ml-auto rounded bg-red-600/20 px-2 py-0.5 text-[10px] font-semibold text-red-600 hover:bg-red-600/30 dark:text-red-400"
                   >
                     Exit All
                   </button>
@@ -325,7 +325,7 @@ export function StrategiesPage() {
                 key={t}
                 onClick={() => setSubView(t)}
                 className={`rounded px-2.5 py-1 text-xs font-semibold capitalize ${
-                  subView === t ? "bg-blue-600 text-white" : "text-slate-400 hover:bg-[#1E222D]"
+                  subView === t ? "bg-blue-600 text-white" : "text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-[#1E222D]"
                 }`}
               >
                 {t}
@@ -426,7 +426,7 @@ export function StrategiesPage() {
                         }
                         setSymQuery("");
                       }}
-                      className="rounded border border-[#1E222D] bg-[#0B0E14] px-2 py-0.5 text-[10px] hover:border-blue-500"
+                      className="rounded border border-slate-300 bg-slate-50 px-2 py-0.5 text-[10px] text-slate-800 hover:border-blue-500 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-200"
                     >
                       {inst.symbol || inst.company_name} ({inst.segment})
                     </button>
@@ -452,8 +452,8 @@ export function StrategiesPage() {
                       onClick={() => setRuleSlot(slot.id)}
                       className={`rounded px-2.5 py-1 text-[11px] font-semibold ${
                         ruleSlot === slot.id
-                          ? "bg-blue-600/20 text-blue-400 border border-blue-500/40"
-                          : "text-slate-400 hover:bg-[#1E222D]"
+                          ? "border border-blue-500/40 bg-blue-600/20 text-blue-600 dark:text-blue-400"
+                          : "text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-[#1E222D]"
                       }`}
                     >
                       {slot.label}
@@ -540,7 +540,7 @@ export function StrategiesPage() {
         {subView === "signals" && (
           <div className="max-h-96 overflow-auto text-xs">
             <table className="w-full text-left">
-              <thead className="border-b border-[#1E222D] text-[10px] uppercase text-slate-400">
+              <thead className="border-b border-slate-200 text-[10px] uppercase text-slate-500 dark:border-[#1E222D] dark:text-slate-400">
                 <tr>
                   <th className="py-2">Symbol</th>
                   <th>Side</th>
@@ -550,7 +550,7 @@ export function StrategiesPage() {
                   <th>Orders</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#1E222D]">
+              <tbody className="divide-y divide-slate-200 dark:divide-[#1E222D]">
                 {signals.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-6 text-center text-slate-500">
@@ -561,13 +561,13 @@ export function StrategiesPage() {
                   signals.map((sig) => (
                     <tr key={sig.signal_id}>
                       <td className="py-1.5 font-medium">{sig.symbol}</td>
-                      <td className={sig.txn_type === "B" ? "text-emerald-400" : "text-red-400"}>
+                      <td className={sig.txn_type === "B" ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}>
                         {sig.txn_type}
                       </td>
                       <td className="text-right font-mono">{sig.qty}</td>
                       <td className="text-right font-mono">₹{sig.price.toFixed(2)}</td>
-                      <td className="text-slate-400">{sig.reason}</td>
-                      <td className="font-mono text-[10px] text-slate-400">{sig.order_ids.join(", ")}</td>
+                      <td className="text-slate-600 dark:text-slate-400">{sig.reason}</td>
+                      <td className="font-mono text-[10px] text-slate-500 dark:text-slate-400">{sig.order_ids.join(", ")}</td>
                     </tr>
                   ))
                 )}
@@ -582,12 +582,12 @@ export function StrategiesPage() {
               <div className="py-6 text-center text-slate-500">No saved versions yet.</div>
             ) : (
               versions.map((v) => (
-                <div key={v.version} className="rounded border border-[#1E222D] bg-[#0B0E14] p-2.5">
+                <div key={v.version} className="rounded border border-slate-200 bg-slate-50 p-2.5 dark:border-[#1E222D] dark:bg-[#0B0E14]">
                   <div className="flex justify-between font-semibold">
                     <span>Version v{v.version}</span>
-                    <span className="text-[11px] text-slate-400">{v.created_at}</span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">{v.created_at}</span>
                   </div>
-                  <div className="mt-1 text-[11px] text-slate-400">{v.note}</div>
+                  <div className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">{v.note}</div>
                 </div>
               ))
             )}
@@ -598,8 +598,8 @@ export function StrategiesPage() {
       {/* Template Gallery Modal */}
       {showTemplates && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-          <div className="flex max-h-[85vh] w-full max-w-4xl flex-col rounded-lg border border-[#1E222D] bg-[#131722] text-slate-100 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[#1E222D] px-4 py-3">
+          <div className="flex max-h-[85vh] w-full max-w-4xl flex-col rounded-lg border border-slate-200 bg-white text-slate-900 shadow-2xl dark:border-[#1E222D] dark:bg-[#131722] dark:text-slate-100">
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-[#1E222D]">
               <h3 className="text-sm font-bold">Ready-Made Strategy Templates ({templates.length})</h3>
               <button onClick={() => setShowTemplates(false)}>
                 <X className="h-4 w-4" />
@@ -609,19 +609,19 @@ export function StrategiesPage() {
               {templates.map((tpl) => (
                 <div
                   key={tpl.id}
-                  className="flex flex-col justify-between rounded border border-[#1E222D] bg-[#0B0E14] p-3 text-xs"
+                  className="flex flex-col justify-between rounded border border-slate-200 bg-slate-50 p-3 text-xs dark:border-[#1E222D] dark:bg-[#0B0E14]"
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="rounded bg-blue-600/20 px-1.5 py-0.5 text-[10px] font-semibold text-blue-400">
+                      <span className="rounded bg-blue-600/20 px-1.5 py-0.5 text-[10px] font-semibold text-blue-600 dark:text-blue-400">
                         {tpl.category}
                       </span>
-                      <span className="font-mono text-[10px] text-slate-400">
+                      <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
                         {tpl.kind} · {tpl.timeframe}
                       </span>
                     </div>
-                    <h4 className="mt-2 font-bold text-slate-100">{tpl.name}</h4>
-                    <p className="mt-1 text-[11px] text-slate-400">{tpl.description}</p>
+                    <h4 className="mt-2 font-bold text-slate-900 dark:text-slate-100">{tpl.name}</h4>
+                    <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">{tpl.description}</p>
                   </div>
                   <button
                     onClick={() => handleCloneTemplate(tpl)}

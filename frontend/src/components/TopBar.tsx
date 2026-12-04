@@ -227,15 +227,15 @@ export function TopBar() {
       {/* LIVE Trading Confirmation Modal */}
       {confirmLiveModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-md rounded-lg border border-red-500/40 bg-[#131722] p-5 text-slate-100 shadow-2xl">
-            <div className="flex items-center gap-2 text-red-400">
+          <div className="w-full max-w-md rounded-lg border border-red-500/40 bg-white p-5 text-slate-900 shadow-2xl dark:bg-[#131722] dark:text-slate-100">
+            <div className="flex items-center gap-2 text-red-600 dark:text-red-400">
               <AlertTriangle className="h-5 w-5" />
               <h3 className="text-base font-bold">Confirm Switch to LIVE Trading</h3>
             </div>
-            <p className="mt-3 text-xs leading-relaxed text-slate-300">
+            <p className="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
               Enabling <strong>LIVE</strong> mode routes real orders to your Sahi brokerage account and exchanges using real capital. Ensure your static IP is registered and backend risk limits are verified.
             </p>
-            <label className="mt-4 flex items-start gap-2 rounded border border-[#1E222D] bg-[#0B0E14] p-3 text-xs text-slate-300 cursor-pointer">
+            <label className="mt-4 flex cursor-pointer items-start gap-2 rounded border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-300">
               <input
                 type="checkbox"
                 checked={liveAck}
@@ -247,7 +247,7 @@ export function TopBar() {
             <div className="mt-5 flex justify-end gap-2">
               <button
                 onClick={() => setConfirmLiveModal(false)}
-                className="rounded border border-[#1E222D] px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-[#1E222D]"
+                className="rounded border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-[#1E222D] dark:text-slate-300 dark:hover:bg-[#1E222D]"
               >
                 Stay in PAPER
               </button>
@@ -266,18 +266,18 @@ export function TopBar() {
       {/* Global Kill Switch Confirmation */}
       {confirmKillModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-          <div className="w-full max-w-sm rounded-lg border border-red-500/50 bg-[#131722] p-5 text-slate-100 shadow-2xl">
-            <div className="flex items-center gap-2 text-red-400">
+          <div className="w-full max-w-sm rounded-lg border border-red-500/50 bg-white p-5 text-slate-900 shadow-2xl dark:bg-[#131722] dark:text-slate-100">
+            <div className="flex items-center gap-2 text-red-600 dark:text-red-400">
               <ShieldAlert className="h-5 w-5" />
               <h3 className="text-sm font-bold">Activate Global Kill Switch?</h3>
             </div>
-            <p className="mt-2 text-xs text-slate-300">
+            <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
               This will immediately stop all running strategies, cancel all pending orders, square off open positions, and block new entries until reset.
             </p>
             <div className="mt-4 flex justify-end gap-2">
               <button
                 onClick={() => setConfirmKillModal(false)}
-                className="rounded border border-[#1E222D] px-3 py-1.5 text-xs"
+                className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-100 dark:border-[#1E222D] dark:text-slate-200 dark:hover:bg-[#1E222D]"
               >
                 Cancel
               </button>
