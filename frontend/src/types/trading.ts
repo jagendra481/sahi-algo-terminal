@@ -12,6 +12,7 @@ export type NavTab =
   | "multi-chart"
   | "charts"
   | "risk"
+  | "health"
   | "logs"
   | "settings";
 
@@ -26,6 +27,7 @@ export interface SessionStatus {
   authenticated: boolean;
   session_expired: boolean;
   execution_mode: ExecutionMode;
+  live_unlocked?: boolean;
   key_id: string | null;
   key_type: KeyType;
   user_id: string;
@@ -46,6 +48,7 @@ export interface FeedHealth {
   subscribed_count: number;
   subscription_limit?: number;
   last_tick_at: string | null;
+  tick_rate_per_sec?: number;
   rest_latency_ms: number | null;
   state?: "CONNECTED" | "DEGRADED" | "RECONNECTING" | "DISCONNECTED";
   status_reason?: string;

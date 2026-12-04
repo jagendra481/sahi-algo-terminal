@@ -15,6 +15,7 @@ import { OptionChainPage } from "./pages/OptionChainPage";
 import { RiskPage } from "./pages/RiskPage";
 import { LogsAndReportsPage, SettingsPage } from "./pages/SettingsPage";
 import { StrategiesPage } from "./pages/StrategiesPage";
+import { SystemHealthPage } from "./pages/SystemHealthPage";
 import { useTerminalStore } from "./store/useTerminalStore";
 
 export function App() {
@@ -86,6 +87,8 @@ export function App() {
         return <ChartPanel />;
       case "risk":
         return <RiskPage />;
+      case "health":
+        return <SystemHealthPage />;
       case "logs":
         return <LogsAndReportsPage />;
       case "settings":

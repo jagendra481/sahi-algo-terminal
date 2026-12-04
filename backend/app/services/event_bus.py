@@ -14,6 +14,7 @@ class EventBus:
     def __init__(self, max_log_history: int = 250) -> None:
         self._subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._log_history: deque[dict[str, Any]] = deque(maxlen=max_log_history)
+        self._error_history: deque[dict[str, Any]] = deque(maxlen=100)
 
     def subscribe(self) -> asyncio.Queue[dict[str, Any]]:
         q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=500)
@@ -32,6 +33,9 @@ class EventBus:
         }
         if event_type == "log_event":
             self._log_history.append(msg)
+            lvl = str(payload.get("level", "")).upper()
+            if lvl in ("ERROR", "CRITICAL"):
+                self._error_history.append(msg)
 
         stale: list[asyncio.Queue[dict[str, Any]]] = []
         for q in self._subscribers:
@@ -67,3 +71,9 @@ class EventBus:
 
     def get_recent_logs(self) -> list[dict[str, Any]]:
         return list(self._log_history)
+
+    def get_recent_errors(self, limit: int = 20) -> list[dict[str, Any]]:
+        items = list(self._error_history)
+        if limit > 0:
+            items = items[-limit:]
+        return list(reversed(items))

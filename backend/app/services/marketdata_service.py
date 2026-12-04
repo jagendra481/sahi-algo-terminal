@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import logging
 import time
 from datetime import datetime, timezone
@@ -37,6 +38,7 @@ class MarketDataService:
 
         self._latest_ticks: dict[int, TickDTO] = {}
         self._last_tick_at_by_id: dict[int, datetime] = {}
+        self._tick_timestamps: deque[float] = deque(maxlen=5000)
         self._subscribed_ids: dict[int, FeedMode] = {}
         self._market_feed_connected: bool = False
         self._order_feed_connected: bool = False
@@ -192,6 +194,19 @@ class MarketDataService:
             parts.append(f"last_ws_error={self._last_ws_error}")
         return " | ".join(parts)
 
+    def get_tick_rate_per_sec(self, window_seconds: float = 5.0) -> float:
+        """Compute rolling tick rate (ticks/sec) over the recent window."""
+        if not self._tick_timestamps or window_seconds <= 0:
+            return 0.0
+        cutoff = time.monotonic() - window_seconds
+        recent = 0
+        for ts in reversed(self._tick_timestamps):
+            if ts >= cutoff:
+                recent += 1
+            else:
+                break
+        return round(recent / window_seconds, 2)
+
     def get_health(self) -> dict[str, object]:
         state, reason, stale = self._compute_state_and_reason()
         self._state = state
@@ -206,6 +221,7 @@ class MarketDataService:
             "subscribed_count": len(self._subscribed_ids),
             "subscription_limit": SAHI_WS_MAX_SUBSCRIPTIONS,
             "last_tick_at": self._last_tick_at.isoformat() if self._last_tick_at else None,
+            "tick_rate_per_sec": self.get_tick_rate_per_sec(),
             "rest_latency_ms": self._rest_latency_ms,
             "last_ws_error": self._last_ws_error,
             "last_close_code": self._last_close_code,
@@ -243,6 +259,7 @@ class MarketDataService:
 
     def _record_tick(self, tick: TickDTO, *, from_rest: bool = False) -> None:
         now = datetime.now(timezone.utc)
+        self._tick_timestamps.append(time.monotonic())
         if not from_rest:
             self._market_feed_connected = True
             self._state = "CONNECTED"

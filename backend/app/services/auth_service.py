@@ -59,16 +59,32 @@ def get_market_phase(now_ist: datetime | None = None) -> dict[str, object]:
 class AuthService:
     """Manages Sahi authentication, daily 06:00 IST rotation, and execution mode."""
 
-    def __init__(self, broker: BrokerAdapter, settings: Settings, bus: EventBus) -> None:
+    def __init__(
+        self,
+        broker: BrokerAdapter,
+        settings: Settings,
+        bus: EventBus,
+        *,
+        live_locked_by_default: bool = False,
+    ) -> None:
         self._broker = broker
         self._settings = settings
         self._bus = bus
 
         self._execution_mode: ExecutionMode = settings.default_execution_mode
+        self._live_locked_by_default: bool = live_locked_by_default
+        self._live_unlocked: bool = not live_locked_by_default
         self._live_confirmed_at: datetime | None = None
         self._session_info: AuthTokenInfo | None = None
         self._session_expired: bool = False
         self._last_ip_error: str | None = None
+
+        # Runtime verification markers for the Go-Live gate
+        self._egress_ip: str | None = None
+        self._static_ip_verified: bool = False
+        self._kill_switch_tested: bool = False
+        self._reconciliation_tested: bool = False
+        self._one_lot_plan_acked: bool = False
 
         # In-memory credentials only for unattended TOTP rotation (never exposed/logged)
         self._runtime_key_id: str = settings.sahi_key_id
@@ -104,9 +120,39 @@ class AuthService:
     def clear_ip_error(self) -> None:
         self._last_ip_error = None
 
+    @property
+    def live_unlocked(self) -> bool:
+        return self._live_unlocked
+
+    def unlock_live(self, *, ack_phrase: str, checklist_passed: bool) -> bool:
+        """Unlock LIVE trading only when Go-Live checklist passes and explicit phrase matches."""
+        if not checklist_passed:
+            raise ValueError(
+                "Go-Live checklist has incomplete prerequisites. Fix or verify all blockers first."
+            )
+        if ack_phrase.strip().upper() != "UNLOCK LIVE":
+            raise ValueError("Type 'UNLOCK LIVE' exactly to unlock live trading.")
+        self._live_unlocked = True
+        self._bus.emit_log("WARNING", "MODE", "LIVE mode gate UNLOCKED by operator.")
+        self.publish_status()
+        return self._live_unlocked
+
+    def lock_live(self) -> None:
+        """Lock LIVE mode and revert immediately to PAPER trading."""
+        self._live_unlocked = False
+        if self._execution_mode == "LIVE":
+            self._execution_mode = "PAPER"
+            self._live_confirmed_at = None
+        self._bus.emit_log("INFO", "MODE", "LIVE mode LOCKED; operating in PAPER mode.")
+        self.publish_status()
+
     def set_execution_mode(self, mode: ExecutionMode, *, confirm_live: bool = False) -> ExecutionMode:
-        """Switch between PAPER (default) and LIVE mode (requires explicit confirmation)."""
+        """Switch between PAPER (default) and LIVE mode (requires explicit unlock + confirmation)."""
         if mode == "LIVE":
+            if not self._live_unlocked:
+                raise ValueError(
+                    "LIVE mode is LOCKED. Complete the Go-Live checklist on System Health and explicitly unlock LIVE mode first."
+                )
             if not confirm_live:
                 raise ValueError("Switching to LIVE trading requires explicit confirmation.")
             if not self.is_authenticated:
@@ -217,6 +263,8 @@ class AuthService:
         self._session_expired = False
         self._execution_mode = "PAPER"
         self._live_confirmed_at = None
+        if self._live_locked_by_default:
+            self._live_unlocked = False
         self._bus.emit_log("INFO", "AUTH", "Logged out of Sahi session; reverted to PAPER mode.")
         self.publish_status()
 
@@ -230,6 +278,7 @@ class AuthService:
             "authenticated": self.is_authenticated,
             "session_expired": self.session_expired,
             "execution_mode": self._execution_mode,
+            "live_unlocked": self._live_unlocked,
             "key_id": self._session_info.key_id if self._session_info else (self._runtime_key_id or None),
             "key_type": self._session_info.key_type if self._session_info else self._runtime_key_type,
             "user_id": self._session_info.user_id if self._session_info else "",

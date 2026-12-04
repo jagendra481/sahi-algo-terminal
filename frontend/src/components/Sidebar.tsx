@@ -25,6 +25,7 @@ const NAV_ITEMS: { id: NavTab; label: string; icon: typeof LayoutDashboard; phas
   { id: "multi-chart", label: "Charts 4X", icon: Columns2 },
   { id: "charts", label: "Charts", icon: BarChart2 },
   { id: "risk", label: "Risk", icon: ShieldAlert },
+  { id: "health", label: "System Health", icon: Activity },
   { id: "logs", label: "Logs & Reports", icon: FileText },
   { id: "settings", label: "Settings", icon: Settings },
 ];

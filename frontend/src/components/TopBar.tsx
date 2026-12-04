@@ -28,6 +28,7 @@ export function TopBar() {
     session,
     feed,
     setFeed,
+    setActiveTab,
     setShowLoginModal,
     refreshAll,
     addToast,
@@ -85,6 +86,7 @@ export function TopBar() {
   }, []);
 
   const isLive = session?.execution_mode === "LIVE";
+  const liveUnlocked = Boolean(session?.live_unlocked);
   const phase = session?.market?.phase ?? "CLOSED";
 
   const handleModeToggle = async () => {
@@ -97,6 +99,13 @@ export function TopBar() {
         const msg = err instanceof ApiError ? err.message : "Failed to switch mode";
         addToast({ type: "error", title: "Mode switch failed", message: msg });
       }
+    } else if (!liveUnlocked) {
+      addToast({
+        type: "warning",
+        title: "LIVE Mode is Locked",
+        message: "Complete the Go-Live checklist and explicitly unlock LIVE mode in System Health.",
+      });
+      setActiveTab("health");
     } else {
       setLiveAck(false);
       setConfirmLiveModal(true);
@@ -227,9 +236,15 @@ export function TopBar() {
                 ? "border border-red-500/50 bg-red-500/20 text-red-400 hover:bg-red-500/30"
                 : "border border-emerald-500/40 bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
             }`}
-            title="Click to switch between PAPER and LIVE mode"
+            title={
+              isLive
+                ? "Click to revert to PAPER mode"
+                : liveUnlocked
+                ? "LIVE gate unlocked — click to confirm LIVE trading"
+                : "LIVE mode is LOCKED — click to inspect Go-Live Checklist"
+            }
           >
-            {isLive ? "LIVE TRADING" : "PAPER MODE"}
+            {isLive ? "LIVE TRADING" : liveUnlocked ? "PAPER MODE" : "PAPER · LIVE LOCKED"}
           </button>
 
           <button

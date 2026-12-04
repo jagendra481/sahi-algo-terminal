@@ -26,6 +26,10 @@ class ModeSwitchRequest(BaseModel):
     confirm_live: bool = False
 
 
+class LiveUnlockRequest(BaseModel):
+    ack_phrase: str = ""
+
+
 @router.post("/login")
 async def login(
     body: LoginRequest,
@@ -86,4 +90,41 @@ async def switch_mode(
         )
         return {"ok": True, "execution_mode": mode, "session": container.auth_service.get_status()}
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail={"code": "CONFIRMATION_REQUIRED", "message": str(exc)}) from exc
+        code = "LIVE_MODE_LOCKED" if not container.auth_service.live_unlocked else "CONFIRMATION_REQUIRED"
+        raise HTTPException(status_code=400, detail={"code": code, "message": str(exc)}) from exc
+
+
+@router.post("/live-unlock")
+async def unlock_live_mode(
+    body: LiveUnlockRequest,
+    container: AppContainer = Depends(get_container),
+) -> dict[str, object]:
+    """Explicitly unlock LIVE trading gate after Go-Live checklist passes."""
+    from app.api.system import build_go_live_checklist
+
+    checklist = build_go_live_checklist(container)
+    try:
+        unlocked = container.auth_service.unlock_live(
+            ack_phrase=body.ack_phrase,
+            checklist_passed=bool(checklist["all_passed"]),
+        )
+        return {
+            "ok": True,
+            "live_unlocked": unlocked,
+            "session": container.auth_service.get_status(),
+            "go_live_checklist": checklist,
+        }
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "LIVE_UNLOCK_BLOCKED", "message": str(exc)},
+        ) from exc
+
+
+@router.post("/live-lock")
+async def lock_live_mode(
+    container: AppContainer = Depends(get_container),
+) -> dict[str, object]:
+    """Immediately lock LIVE mode and revert to PAPER trading."""
+    container.auth_service.lock_live()
+    return {"ok": True, "live_unlocked": False, "session": container.auth_service.get_status()}

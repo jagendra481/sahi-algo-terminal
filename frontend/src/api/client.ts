@@ -7,6 +7,7 @@ import type {
   Instrument,
   KeyType,
   MarginQuote,
+  MarketPhase,
   OptionChain,
   OptionExpiryMeta,
   OptionStructureResponse,
@@ -653,4 +654,95 @@ export const api = {
 
   deleteChartAlert: (id: number) =>
     request<{ ok: boolean }>(`/api/charts/alerts/${id}`, { method: "DELETE" }),
+
+  getSystemHealth: () =>
+    request<{
+      overall_status: "HEALTHY" | "DEGRADED" | "CRITICAL";
+      rest: {
+        authenticated: boolean;
+        session_expired: boolean;
+        key_id: string | null;
+        key_type: string;
+        user_id: string;
+        scopes: string[];
+        expires_at: string | null;
+        expires_in_seconds: number | null;
+        static_ip_error: string | null;
+        latency_ms: number | null;
+      };
+      market_feed: FeedHealth & {
+        per_instrument?: Record<
+          string,
+          { mode: string; last_tick_at: string; ltp: number | null }
+        >;
+        subscribed_ids?: number[];
+      };
+      order_feed: { connected: boolean };
+      mode: { execution_mode: ExecutionMode; live_unlocked: boolean };
+      market: MarketPhase;
+      instruments: {
+        count: number;
+        last_refresh_at: string | null;
+        age_hours: number | null;
+        is_stale: boolean;
+      };
+      rate_limits: Record<string, { per_sec: number; per_min: number; per_day: number; cooldown_remaining: number }>;
+      risk: { kill_switch_active: boolean; limits: Record<string, unknown> };
+      recent_errors: {
+        timestamp: string;
+        data: { level: string; category: string; message: string; details?: Record<string, unknown> };
+      }[];
+      go_live_checklist: {
+        all_passed: boolean;
+        live_unlocked: boolean;
+        execution_mode: ExecutionMode;
+        items: {
+          id: string;
+          label: string;
+          passed: boolean;
+          actionable: boolean;
+          action?: "static_ip" | "reconciliation" | "kill_switch" | "one_lot_plan";
+          detail: string;
+        }[];
+        one_lot_test_plan: { step: string; title: string; detail: string }[];
+      };
+    }>("/api/system/health"),
+
+  verifyChecklistItem: (action: "static_ip" | "kill_switch" | "reconciliation" | "one_lot_plan") =>
+    request<{
+      ok: boolean;
+      action: string;
+      go_live_checklist: {
+        all_passed: boolean;
+        live_unlocked: boolean;
+        execution_mode: ExecutionMode;
+        items: {
+          id: string;
+          label: string;
+          passed: boolean;
+          actionable: boolean;
+          action?: "static_ip" | "reconciliation" | "kill_switch" | "one_lot_plan";
+          detail: string;
+        }[];
+        one_lot_test_plan: { step: string; title: string; detail: string }[];
+      };
+    }>("/api/system/verify-checklist", {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    }),
+
+  unlockLiveMode: (ackPhrase: string) =>
+    request<{ ok: boolean; live_unlocked: boolean; session: SessionStatus }>(
+      "/api/auth/live-unlock",
+      {
+        method: "POST",
+        body: JSON.stringify({ ack_phrase: ackPhrase }),
+      }
+    ),
+
+  lockLiveMode: () =>
+    request<{ ok: boolean; live_unlocked: boolean; session: SessionStatus }>(
+      "/api/auth/live-lock",
+      { method: "POST" }
+    ),
 };

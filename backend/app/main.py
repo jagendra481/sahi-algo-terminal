@@ -24,6 +24,7 @@ from app.api import (
     risk,
     settings as settings_api,
     strategies,
+    system as system_api,
     ws_relay,
 )
 from app.api.deps import AppContainer
@@ -76,7 +77,7 @@ async def lifespan(app: FastAPI):
     )
     event_bus = EventBus()
     paper_broker = PaperBroker(event_bus)
-    auth_service = AuthService(broker, settings, event_bus)
+    auth_service = AuthService(broker, settings, event_bus, live_locked_by_default=True)
     instrument_service = InstrumentService(settings.sahi_scrip_master_url, event_bus)
     marketdata_service = MarketDataService(
         broker,
@@ -236,6 +237,7 @@ def create_app() -> FastAPI:
     app.include_router(risk.router)
     app.include_router(reports.router)
     app.include_router(settings_api.router)
+    app.include_router(system_api.router)
     app.include_router(ws_relay.router)
 
     @app.get("/api/health")
