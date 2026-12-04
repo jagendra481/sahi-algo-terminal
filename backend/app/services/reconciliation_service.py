@@ -34,6 +34,10 @@ class ReconciliationService:
         self._bus = bus
         self._last_run_at: datetime | None = None
         self._last_discrepancies: list[dict[str, Any]] = []
+        self._protective: Any = None
+
+    def attach_protective_manager(self, protective: Any) -> None:
+        self._protective = protective
 
     async def reconcile_now(self) -> dict[str, Any]:
         """Compare broker positions (source of truth) with active strategy legs."""
@@ -81,10 +85,15 @@ class ReconciliationService:
         else:
             self._bus.emit_log("INFO", "RECONCILE", "Broker positions reconciled cleanly (0 mismatches).")
 
+        sl_summary: dict[str, Any] = {}
+        if self._protective is not None:
+            sl_summary = await self._protective.reconcile_startup_brackets()
+
         return {
             "ran": True,
             "timestamp": self._last_run_at.isoformat(),
             "discrepancies": discrepancies,
+            "protective_reconcile": sl_summary,
         }
 
     def get_status(self) -> dict[str, Any]:

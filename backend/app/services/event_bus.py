@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
@@ -13,6 +14,7 @@ class EventBus:
 
     def __init__(self, max_log_history: int = 250) -> None:
         self._subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
+        self._listeners: dict[str, list[Callable[[dict[str, Any]], None]]] = {}
         self._log_history: deque[dict[str, Any]] = deque(maxlen=max_log_history)
         self._error_history: deque[dict[str, Any]] = deque(maxlen=100)
 
@@ -44,6 +46,12 @@ class EventBus:
 
     def unsubscribe(self, q: asyncio.Queue[dict[str, Any]]) -> None:
         self._subscribers.discard(q)
+
+    def register_listener(self, event_type: str, callback: Callable[[dict[str, Any]], None]) -> None:
+        """Subscribe an internal backend callback for synchronous in-process event notifications."""
+        lst = self._listeners.setdefault(event_type, [])
+        if callback not in lst:
+            lst.append(callback)
 
     def start_batch_pump(self, interval_s: float = 0.125) -> None:
         self._pump_interval_s = max(0.05, interval_s)
@@ -136,6 +144,12 @@ class EventBus:
                 stale.append(q)
         for q in stale:
             self._subscribers.discard(q)
+
+        for cb in self._listeners.get(event_type, ()):
+            try:
+                cb(payload)
+            except Exception:
+                pass
 
     def get_metrics(self) -> dict[str, int]:
         max_cur = max((q.qsize() for q in self._subscribers), default=0)

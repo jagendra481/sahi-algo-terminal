@@ -20,6 +20,7 @@ from app.services.multichart_service import MultiChartService
 from app.services.options_service import OptionsService
 from app.services.order_manager import OrderManager
 from app.services.portfolio_service import PortfolioService
+from app.services.protective_orders import ProtectiveOrderManager
 from app.services.reconciliation_service import ReconciliationService
 from app.services.report_service import ReportService
 from app.strategy_engine.runner import StrategyRunner
@@ -38,6 +39,7 @@ class AppContainer:
     candle_service: CandleService
     order_manager: OrderManager
     portfolio_service: PortfolioService
+    protective_manager: ProtectiveOrderManager
     options_service: OptionsService
     multichart_service: MultiChartService
     strategy_runner: StrategyRunner

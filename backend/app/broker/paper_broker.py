@@ -243,6 +243,10 @@ class PaperBroker:
         if order.status not in ("Open", "OpenPartial"):
             raise BrokerInvalidOrderStateError(f"Cannot modify order in status {order.status}.")
         if req.qty is not None:
+            if req.qty < order.filled_qty:
+                raise BrokerValidationError(
+                    f"Modified qty ({req.qty}) cannot be less than already filled_qty ({order.filled_qty})."
+                )
             order.qty = req.qty
         if req.price is not None:
             order.price = req.price
@@ -252,7 +256,44 @@ class PaperBroker:
             order.validity = req.validity
         if req.trigger_price is not None:
             order.trigger_price = req.trigger_price
-        order.last_modified_at = int(time.time() * 1000)
+        order.last_modified_at = self._next_ms()
+        self._bus.publish("order_update", order.model_dump())
+        return order
+
+    def simulate_partial_fill(
+        self,
+        order_id: str,
+        fill_qty: int,
+        fill_price: float | None = None,
+    ) -> OrderDTO:
+        """Simulate a broker partial (or final) fill for an open PAPER order."""
+        order = self._orders.get(order_id)
+        if not order:
+            raise BrokerOrderNotFoundError(f"Paper order {order_id} not found.")
+        if order.status not in ("Open", "OpenPartial"):
+            raise BrokerInvalidOrderStateError(f"Cannot partial-fill order in status {order.status}.")
+        remaining = order.qty - order.filled_qty
+        if fill_qty <= 0 or fill_qty > remaining:
+            raise BrokerValidationError(f"fill_qty {fill_qty} must be between 1 and {remaining}.")
+        px = fill_price if fill_price and fill_price > 0 else (order.price or order.trigger_price or 100.0)
+        iid = self._instrument_ids.get((order.exchange_segment, order.symbol), 0)
+        self._apply_incremental_fill(order, fill_qty, px, iid)
+        if order.status not in ("Open", "OpenPartial"):
+            self._open_order_ids.discard(order_id)
+        self._bus.publish("order_update", order.model_dump())
+        return order
+
+    def simulate_reject_order(self, order_id: str, reason: str = "Simulated exchange rejection") -> OrderDTO:
+        """Simulate an exchange/RMS rejection for an open PAPER order."""
+        order = self._orders.get(order_id)
+        if not order:
+            raise BrokerOrderNotFoundError(f"Paper order {order_id} not found.")
+        now_ms = self._next_ms()
+        order.status = "Rejected"
+        order.rejection_reason = reason
+        order.rejected_at = now_ms
+        order.last_modified_at = now_ms
+        self._open_order_ids.discard(order_id)
         self._bus.publish("order_update", order.model_dump())
         return order
 
@@ -326,8 +367,18 @@ class PaperBroker:
         if fill_price is None:
             return
 
-        now_ms = int(time.time() * 1000)
         fill_qty = order.qty - order.filled_qty
+        if fill_qty > 0:
+            self._apply_incremental_fill(order, fill_qty, fill_price, instrument_id)
+
+    def _apply_incremental_fill(
+        self,
+        order: OrderDTO,
+        fill_qty: int,
+        fill_price: float,
+        instrument_id: int,
+    ) -> None:
+        now_ms = self._next_ms()
         turnover = fill_price * fill_qty
         charges = estimate_indian_charges(
             turnover=turnover,
@@ -338,10 +389,18 @@ class PaperBroker:
         self._total_charges = round(self._total_charges + charges, 2)
         self._cash = round(self._cash - charges, 2)
 
-        order.filled_qty = order.qty
-        order.avg_price = fill_price
-        order.status = "Completed"
-        order.completed_at = now_ms
+        prev_qty = order.filled_qty
+        new_filled = prev_qty + fill_qty
+        order.avg_price = round(
+            ((prev_qty * order.avg_price) + (fill_qty * fill_price)) / new_filled,
+            4,
+        )
+        order.filled_qty = new_filled
+        if new_filled >= order.qty:
+            order.status = "Completed"
+            order.completed_at = now_ms
+        else:
+            order.status = "OpenPartial"
         order.last_modified_at = now_ms
 
         trade = TradeDTO(
@@ -361,7 +420,7 @@ class PaperBroker:
         self._bus.emit_log(
             "INFO",
             "PAPER_FILL",
-            f"Paper {order.txn_type} {fill_qty} {order.symbol} @ ₹{fill_price:.2f} (charges ₹{charges:.2f})",
+            f"Paper {order.txn_type} {fill_qty} {order.symbol} @ ₹{fill_price:.2f} (filled {order.filled_qty}/{order.qty}, charges ₹{charges:.2f})",
         )
 
     def _apply_fill_to_position(

@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 from sqlalchemy import select
 
-from app.broker.base import CandleDTO, OrderRequestDTO, TickDTO
+from app.broker.base import CandleDTO, OrderRequestDTO, ProtectiveSpec, TickDTO
 from app.models.database import get_session_factory
 from app.models.tables import Strategy, StrategySignal
 from app.services.candle_service import CandleService, Timeframe
@@ -109,9 +109,26 @@ class StrategyRunner:
         self._active: dict[int, _RunningStrategyState] = {}
         self._eval_lock = asyncio.Lock()
         self._risk_checker: Any = None  # attached in Phase 4
+        self._protective: Any = None
+        self.auto_place_broker_sl: bool = False
 
     def attach_risk_engine(self, risk_engine: Any) -> None:
         self._risk_checker = risk_engine
+
+    def attach_protective_manager(self, protective: Any) -> None:
+        self._protective = protective
+        self.auto_place_broker_sl = protective is not None
+
+    def sync_bracket_exit(self, strategy_id: int, symbol: str, reason: str) -> None:
+        """Close local strategy leg tracking when broker-side SL or Target completes."""
+        st = self._active.get(strategy_id)
+        if st is not None:
+            st.open_legs.pop(symbol, None)
+            self._bus.emit_log(
+                "INFO",
+                "STRATEGY",
+                f"[{st.strategy.name}] Closed {symbol} leg on broker OCO ({reason}).",
+            )
 
     @property
     def active_count(self) -> int:
@@ -429,6 +446,15 @@ class StrategyRunner:
                     reason = "trailing_sl_atr"
 
         if reason:
+            if self._protective is not None:
+                sq_ids = await self._protective.square_off_by_time(
+                    strategy_id=st.strategy.id,
+                    symbol=symbol,
+                    reason=reason,
+                )
+                if sq_ids:
+                    st.open_legs.pop(symbol, None)
+                    return
             sig = StrategySignalEvent(
                 symbol=symbol,
                 exchange_segment=leg.exchange_segment,  # type: ignore[arg-type]
@@ -465,7 +491,31 @@ class StrategyRunner:
             trigger_price=sig.trigger_price,
         )
         if self._risk_checker is not None:
-            self._risk_checker.validate_order(req, strategy_id=st.strategy.id, ltp=ref_price)
+            self._risk_checker.validate_order(
+                req,
+                strategy_id=st.strategy.id,
+                ltp=ref_price,
+                is_exit=sig.is_exit,
+            )
+
+        protective_spec: ProtectiveSpec | None = None
+        if not sig.is_exit and self._protective is not None:
+            cfg = st.exit_config or {}
+            sl_pct = float(cfg.get("sl_pct") or 0.0)
+            sl_pts = float(cfg.get("sl_pts") or 0.0)
+            if sl_pct <= 0 and sl_pts <= 0:
+                sl_pct = 10.0  # mandatory protective SL fallback
+            protective_spec = ProtectiveSpec(
+                enabled=True,
+                sl_order_type=str(cfg.get("sl_order_type") or "SL-MKT"),  # type: ignore[arg-type]
+                sl_pct=sl_pct,
+                sl_pts=sl_pts,
+                sl_limit_buffer_pct=float(cfg.get("sl_limit_buffer_pct") or 2.0),
+                target_pct=float(cfg.get("target_pct") or 0.0),
+                target_pts=float(cfg.get("target_pts") or 0.0),
+                trailing_sl_pct=float(cfg.get("trailing_sl_pct") or 0.0),
+                trailing_sl_pts=float(cfg.get("trailing_sl_pts") or 0.0),
+            )
 
         signal_id = f"STRAT-{st.strategy.id}-{int(time.time() * 1000)}-{uuid.uuid4().hex[:6]}"
         order_ids = await self._om.place_order(
@@ -473,6 +523,8 @@ class StrategyRunner:
             signal_id=signal_id,
             strategy_id=st.strategy.id,
             reference_ltp=ref_price,
+            is_exit=sig.is_exit,
+            protective=protective_spec,
         )
 
         # Update open leg state

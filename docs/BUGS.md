@@ -6,6 +6,17 @@ Maintained in **stabilization mode**. All fixed items include root cause, resolu
 
 ## Fixed Bugs
 
+### [BUG-006] Go-Live Blocker: Exits Were Software-Only Without Automatic Broker-Side SL / OCO
+- **Reported Symptom**: Go-Live checklist showed `"SL placed at broker automatically after every entry"` red because exits only existed in `StrategyRunner._check_exits()` in memory — if the backend restarted or the tick stream stalled, open LIVE positions had no exchange-resting SL.
+- **Root Cause**: Sahi OMS exposes single-leg orders (`LMT`, `MKT`, `SL-LMT`, `SL-MKT` — no native bracket/cover/OCO), and `OrderManager` / `StrategyRunner` did not persist bracket state or automatically place, resize, trail-modify, OCO-cancel, or recover broker-side SL/Target orders.
+- **Fix**:
+  - Built `ProtectiveOrderManager` (`backend/app/services/protective_orders.py`) + persisted `ProtectiveBracket` SQLite table (`backend/app/models/tables.py`).
+  - Automatically places protective `SL-MKT` (SEBI `-1` auto market protection) or tick-snapped buffered `SL-LMT` for exact filled quantity on `OpenPartial`/`PartialFilled`/`Completed` entry fills, resizing resting SL orders cleanly on additional partial fills, plus paired `LMT` targets with virtual OCO cancellation.
+  - Retries failed/rejected SL placements (widening buffers and falling back to `SL-MKT -1` on thin/illiquid contracts) and immediately places an emergency `MKT` (`market_protection=-1`, `is_exit=True`) square-off + fires an urgent Telegram/console alert (`URGENT_SL_FAILED_SQUAREOFF`) if all 3 attempts fail.
+  - Modifies resting broker SL orders directly via `modify_order()` when trailing SL ratchets tighter, cancels resting SL/Target orders cleanly prior to time/EOD square-offs, and runs `reconcile_startup_brackets()` on server restart to re-attach tracked brackets or urgently alert & protect naked broker positions.
+  - Added `simulate_partial_fill` / `simulate_reject_order` in `PaperBroker`, `POST /api/orders/paper/test-lifecycle` + UI controls in `OrderTicketModal` & **System Health**, and flipped the `broker_sl` Go-Live checklist gate green (keeping **LIVE** locked).
+- **Tested By**: `tests/test_phase11_protective_sl_oco.py` (`50 passed` across full suite) & `npm.cmd run build`.
+
 ### [BUG-005] Charts Not Updating Live & Server Queue Saturation Under Ticks
 - **Reported Symptom**: Live charts appeared frozen or lagged severely, server felt slow, and user suspected non-Sahi price data.
 - **Root Cause**:

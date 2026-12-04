@@ -187,8 +187,8 @@ class RiskEngine:
                 f"Strategy #{strategy_id} breached max loss ₹{self._limits.max_strategy_loss_inr:,.2f}.",
             )
 
-        # 6. Max Quantity per Order
-        if req.qty > self._limits.max_qty_per_order:
+        # 6. Max Quantity per Order (skip blocking risk-reducing exits; OrderManager slices them)
+        if not is_exit and req.qty > self._limits.max_qty_per_order:
             self._reject(
                 "MAX_QTY",
                 f"Order qty {req.qty} exceeds max_qty_per_order ({self._limits.max_qty_per_order}).",
@@ -217,8 +217,8 @@ class RiskEngine:
                     f"Open positions ({open_positions_count}) reached max_open_positions ({self._limits.max_open_positions}).",
                 )
 
-        # 9. Fat-finger price deviation check for limit orders
-        if req.order_type in ("LMT", "SL-LMT") and req.price > 0 and ltp > 0:
+        # 9. Fat-finger price deviation check for entry limit orders (protective SL/Targets vary wider on options)
+        if not is_exit and req.order_type in ("LMT", "SL-LMT") and req.price > 0 and ltp > 0:
             dev_pct = abs(req.price - ltp) / ltp * 100.0
             if dev_pct > self._limits.fat_finger_pct:
                 self._reject(
@@ -226,16 +226,17 @@ class RiskEngine:
                     f"Limit price ₹{req.price:.2f} deviates {dev_pct:.2f}% from LTP ₹{ltp:.2f} (max {self._limits.fat_finger_pct}%).",
                 )
 
-        # 10. Max Orders Per Minute
+        # 10. Max Orders Per Minute (never rate-limit emergency/protective exit orders)
         t_now = time.monotonic()
         while self._order_timestamps and t_now - self._order_timestamps[0] > 60.0:
             self._order_timestamps.popleft()
-        if len(self._order_timestamps) >= self._limits.max_orders_per_minute:
+        if not is_exit and len(self._order_timestamps) >= self._limits.max_orders_per_minute:
             self._reject(
                 "ORDER_RATE",
                 f"Exceeded max_orders_per_minute ({self._limits.max_orders_per_minute}).",
             )
-        self._order_timestamps.append(t_now)
+        if not is_exit:
+            self._order_timestamps.append(t_now)
 
     async def trigger_kill_switch(
         self,

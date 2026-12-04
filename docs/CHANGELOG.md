@@ -2,6 +2,15 @@
 
 ## [Unreleased - Stabilization Mode]
 
+### Added / Fixed — Automatic Broker-Side Protective SL, Virtual OCO & Restart Recovery
+- **Broker-Side Protective SL & Virtual OCO (`ProtectiveOrderManager`)**:
+  - Added `ProtectiveBracket` SQLite persistence (`tables.py`) and `ProtectiveSpec` (`broker/base.py`, `OrderManager`, `StrategyRunner`, `OrderTicketModal`).
+  - Automatically places Sahi `SL-MKT` (`market_protection=-1`) or tick-snapped buffered `SL-LMT` orders on every filled entry (including `OpenPartial` / `PartialFilled` partial fills, dynamically resizing SL/Target qty as remaining slices fill).
+  - Retries rejected/failed SL placements up to 3x (buffer widening + `SL-MKT -1` fallback for illiquid options) and executes immediate `MKT` emergency square-off + Telegram `URGENT_SL_FAILED_SQUAREOFF` alert if all attempts fail.
+  - Enforces software virtual OCO (Target fill cancels SL; SL fill cancels Target), modifies trailing SL orders directly on the broker via `modify_order`, cancels resting SL/Target before time/EOD square-offs, and reconciles open brackets/naked positions on startup (`reconcile_startup_brackets`).
+  - Added `PaperBroker.simulate_partial_fill()`, `POST /api/orders/paper/test-lifecycle`, and **System Health -> Run PAPER SL / OCO Test** button (`broker_sl` checklist item now green; **LIVE** stays locked).
+  - Verified with `tests/test_phase11_protective_sl_oco.py` (`50 passed`).
+
 ### Added / Fixed — Live Chart Pipeline, 100% Sahi Source Audit & Latency Optimization
 - **Data Source Audit & Attribution**: Confirmed 0 third-party market feeds across backend/frontend (`lightweight-charts` is canvas-only). Added explicit `source` (`sahi_ws` / `sahi_rest`) + `received_at_ms` on `TickDTO`, a `Data Source: 100% Sahi API (WS + REST)` badge in System Health, and hover tooltips showing source + tick age across charts, watchlist, positions, and option chain.
 - **Live Chart Fix (`ChartPanel`, `ChartWorkspacePanel`, `OptionChartsView`)**:

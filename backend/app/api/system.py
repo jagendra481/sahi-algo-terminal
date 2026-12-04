@@ -109,8 +109,11 @@ def build_go_live_checklist(container: AppContainer) -> dict[str, Any]:
         and not risk.kill_switch_active
     )
 
-    # Code-level safety verification: does automated engine place broker-side SL after entry?
-    broker_sl_implemented = bool(getattr(container.strategy_runner, "auto_place_broker_sl", False))
+    # Code-level safety verification: ProtectiveOrderManager active & strategy_runner places broker SL
+    broker_sl_implemented = bool(
+        container.protective_manager is not None
+        and getattr(container.strategy_runner, "auto_place_broker_sl", False)
+    )
 
     recon_status = rec.get_status()
     recon_ok = bool(
@@ -151,7 +154,7 @@ def build_go_live_checklist(container: AppContainer) -> dict[str, Any]:
             "passed": broker_sl_implemented,
             "actionable": False,
             "detail": (
-                "Broker-side SL order placement active after entry fills."
+                "ProtectiveOrderManager active: broker SL (SL-MKT/SL-LMT) + OCO Target + Trailing SL modify + Retry/MKT-Square-Off + Restart Reconcile."
                 if broker_sl_implemented
                 else "BLOCKER (from code): Exits are software tick-monitored only; automatic exchange SL after LIVE entry is not yet implemented."
             ),

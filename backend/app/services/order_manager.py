@@ -22,6 +22,7 @@ from app.broker.base import (
     ModifyOrderRequestDTO,
     OrderDTO,
     OrderRequestDTO,
+    ProtectiveSpec,
 )
 from app.broker.paper_broker import PaperBroker
 from app.models.database import get_session_factory
@@ -97,10 +98,14 @@ class OrderManager:
         self._locks: Dict[tuple[int | None, str], asyncio.Lock] = {}
         self._risk_engine: Any = None
         self._alert_service: Any = None
+        self._protective: Any = None
 
     def attach_risk_and_alerts(self, risk_engine: Any, alert_service: Any) -> None:
         self._risk_engine = risk_engine
         self._alert_service = alert_service
+
+    def attach_protective_manager(self, protective: Any) -> None:
+        self._protective = protective
 
     def _get_lock(self, strategy_id: int | None, symbol: str) -> asyncio.Lock:
         key = (strategy_id, symbol)
@@ -121,12 +126,22 @@ class OrderManager:
         self, exchange_segment: str, symbol: str
     ) -> tuple[int, int, int, str]:
         """Return (instrument_id, freeze_quantity, lot_size, instrument_type) from scrip master DB."""
+        iid, freeze_qty, lot_size, inst_type, _ = await self._resolve_instrument_full(
+            exchange_segment, symbol
+        )
+        return iid, freeze_qty, lot_size, inst_type
+
+    async def _resolve_instrument_full(
+        self, exchange_segment: str, symbol: str
+    ) -> tuple[int, int, int, str, float]:
+        """Return (instrument_id, freeze_quantity, lot_size, instrument_type, tick_size) from scrip master DB."""
         factory = get_session_factory()
         async with factory() as session:
             inst = await self._instruments.get_by_symbol(session, symbol, segment=exchange_segment)
             if inst is None:
-                return 0, 0, 1, ""
-            return inst.id, inst.freeze_quantity, max(1, inst.lot_size), (inst.instrument_type or "")
+                return 0, 0, 1, "", 0.05
+            tick_sz = float(getattr(inst, "tick_size", 0.05) or 0.05)
+            return inst.id, inst.freeze_quantity, max(1, inst.lot_size), (inst.instrument_type or ""), tick_sz
 
     async def _resolve_paper_ref_price(
         self, iid: int, explicit_price: float
@@ -215,6 +230,7 @@ class OrderManager:
         strategy_id: int | None = None,
         reference_ltp: float = 0.0,
         is_exit: bool = False,
+        protective: ProtectiveSpec | None = None,
     ) -> list[str]:
         """Validate (including backend risk checks), deduplicate, slice, and submit order(s)."""
         sig = signal_id or f"MAN-{uuid.uuid4().hex[:12]}"
@@ -232,7 +248,7 @@ class OrderManager:
                 if existing.scalar_one_or_none() is not None:
                     raise BrokerValidationError(f"Signal {sig} already executed.")
 
-            iid, freeze_qty, lot_size, inst_type = await self._resolve_instrument_detail(
+            iid, freeze_qty, lot_size, inst_type, tick_size = await self._resolve_instrument_full(
                 req.exchange_segment, req.symbol
             )
             ok_qty, qty_err = validate_order_quantity(
@@ -327,6 +343,27 @@ class OrderManager:
                             "LIVE_ORDER",
                             f"{slice_req.txn_type} {slice_qty} {slice_req.symbol} ({slice_req.order_type}) -> {ids}",
                         )
+
+            if self._protective is not None and not is_exit and placed_ids:
+                eff_spec = protective
+                if eff_spec is None and self._auth.execution_mode == "LIVE":
+                    eff_spec = ProtectiveSpec(sl_order_type="SL-MKT", sl_pct=10.0)
+                if eff_spec is not None and eff_spec.enabled:
+                    is_opt = inst_type.upper() in ("CE", "PE") or (
+                        req.exchange_segment in ("NFO", "BFO")
+                        and ("CE" in req.symbol or "PE" in req.symbol)
+                    )
+                    await self._protective.register_entry_orders(
+                        req=req,
+                        entry_order_ids=placed_ids,
+                        spec=eff_spec,
+                        instrument_id=iid,
+                        tick_size=tick_size,
+                        freeze_quantity=freeze_qty,
+                        is_option=is_opt,
+                        strategy_id=strategy_id,
+                        reference_ltp=ltp,
+                    )
             return placed_ids
 
     async def _submit_live_with_recovery(self, req: OrderRequestDTO) -> list[str]:

@@ -293,3 +293,55 @@ class ChartAlert(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
     triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class ProtectiveBracket(Base):
+    """Persisted broker-side SL / Target / Trailing OCO bracket state for restart reconciliation."""
+
+    __tablename__ = "protective_brackets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    bracket_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    execution_mode: Mapped[str] = mapped_column(String(16), default="PAPER", index=True)
+    symbol: Mapped[str] = mapped_column(String(64), index=True)
+    exchange_segment: Mapped[str] = mapped_column(String(16))
+    instrument_id: Mapped[int] = mapped_column(Integer, default=0)
+    product: Mapped[str] = mapped_column(String(4), default="I")
+    entry_side: Mapped[str] = mapped_column(String(4))  # B | S
+    entry_order_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    strategy_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    tick_size: Mapped[float] = mapped_column(Float, default=0.05)
+    freeze_quantity: Mapped[int] = mapped_column(Integer, default=0)
+
+    entry_target_qty: Mapped[int] = mapped_column(Integer, default=0)
+    entry_filled_qty: Mapped[int] = mapped_column(Integer, default=0)
+    entry_avg_price: Mapped[float] = mapped_column(Float, default=0.0)
+
+    # Configured stop / target / trailing rules
+    sl_order_type: Mapped[str] = mapped_column(String(16), default="SL-MKT")  # SL-MKT | SL-LMT
+    sl_trigger_price: Mapped[float] = mapped_column(Float, default=0.0)
+    sl_limit_price: Mapped[float] = mapped_column(Float, default=0.0)
+    sl_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    sl_pts: Mapped[float] = mapped_column(Float, default=0.0)
+    sl_limit_buffer_pct: Mapped[float] = mapped_column(Float, default=2.0)
+
+    target_price: Mapped[float] = mapped_column(Float, default=0.0)
+    target_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    target_pts: Mapped[float] = mapped_column(Float, default=0.0)
+
+    trailing_sl_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    trailing_sl_pts: Mapped[float] = mapped_column(Float, default=0.0)
+    peak_price: Mapped[float] = mapped_column(Float, default=0.0)
+    trough_price: Mapped[float] = mapped_column(Float, default=0.0)
+
+    # Broker-side order IDs & covered quantities
+    sl_order_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    sl_protected_qty: Mapped[int] = mapped_column(Integer, default=0)
+    target_order_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    target_protected_qty: Mapped[int] = mapped_column(Integer, default=0)
+    squareoff_order_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+
+    status: Mapped[str] = mapped_column(String(32), default="ENTRY_PENDING", index=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)

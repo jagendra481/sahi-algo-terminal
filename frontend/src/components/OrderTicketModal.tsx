@@ -32,6 +32,11 @@ export function OrderTicketModal() {
   const [price, setPrice] = useState(0);
   const [triggerPrice, setTriggerPrice] = useState(0);
   const [marketProtection, setMarketProtection] = useState<string>("-1");
+  const [attachProtectiveSl, setAttachProtectiveSl] = useState(true);
+  const [slOrderType, setSlOrderType] = useState<"SL-MKT" | "SL-LMT">("SL-MKT");
+  const [slPct, setSlPct] = useState(2.0);
+  const [targetPct, setTargetPct] = useState(4.0);
+  const [trailingSlPct, setTrailingSlPct] = useState(0);
   const [margin, setMargin] = useState<MarginQuote | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [syncingMaster, setSyncingMaster] = useState(false);
@@ -206,6 +211,15 @@ export function OrderTicketModal() {
       const res = await api.placeOrder({
         ...buildPayload(),
         reference_ltp: effectiveLtp,
+        protective: attachProtectiveSl
+          ? {
+              enabled: true,
+              sl_order_type: slOrderType,
+              sl_pct: Number(slPct) || 2.0,
+              target_pct: Number(targetPct) > 0 ? Number(targetPct) : 0,
+              trailing_sl_pct: Number(trailingSlPct) > 0 ? Number(trailingSlPct) : 0,
+            }
+          : undefined,
       });
       addToast({
         type: "success",
@@ -422,6 +436,67 @@ export function OrderTicketModal() {
                 className="w-full rounded border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-slate-900 disabled:opacity-40 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
               />
             </div>
+          </div>
+
+          {/* Broker-Side Protective SL / OCO Target Controls */}
+          <div className="space-y-1.5 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] dark:border-[#1E222D] dark:bg-[#0B0E14]">
+            <div className="flex items-center justify-between">
+              <label className="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={attachProtectiveSl}
+                  onChange={(e) => setAttachProtectiveSl(e.target.checked)}
+                />
+                Auto Broker SL + OCO Target
+              </label>
+              {attachProtectiveSl && (
+                <select
+                  value={slOrderType}
+                  onChange={(e) => setSlOrderType(e.target.value as "SL-MKT" | "SL-LMT")}
+                  className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold dark:border-[#1E222D] dark:bg-[#131722]"
+                >
+                  <option value="SL-MKT">SL-MKT (-1 Auto Prot)</option>
+                  <option value="SL-LMT">SL-LMT (Buffered)</option>
+                </select>
+              )}
+            </div>
+            {attachProtectiveSl && (
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[10px] text-slate-500">SL %</label>
+                  <input
+                    type="number"
+                    step="0.25"
+                    min="0.25"
+                    value={slPct}
+                    onChange={(e) => setSlPct(Number(e.target.value))}
+                    className="w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] dark:border-[#1E222D] dark:bg-[#131722]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-500">Target % (0=off)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    value={targetPct}
+                    onChange={(e) => setTargetPct(Number(e.target.value))}
+                    className="w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] dark:border-[#1E222D] dark:bg-[#131722]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-500">Trail % (0=off)</label>
+                  <input
+                    type="number"
+                    step="0.25"
+                    min="0"
+                    value={trailingSlPct}
+                    onChange={(e) => setTrailingSlPct(Number(e.target.value))}
+                    className="w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] dark:border-[#1E222D] dark:bg-[#131722]"
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Estimated Order Value & Margin Breakdown Panel */}

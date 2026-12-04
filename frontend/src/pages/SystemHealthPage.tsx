@@ -32,6 +32,8 @@ export function SystemHealthPage() {
   const [verifyingAction, setVerifyingAction] = useState<string | null>(null);
   const [unlockPhrase, setUnlockPhrase] = useState("");
   const [unlocking, setUnlocking] = useState(false);
+  const [testingSl, setTestingSl] = useState(false);
+  const [slTestResult, setSlTestResult] = useState<Record<string, unknown>[] | null>(null);
 
   const loadHealth = useCallback(async () => {
     try {
@@ -123,6 +125,28 @@ export function SystemHealthPage() {
       await Promise.all([loadHealth(), refreshAll()]);
     } catch {
       // ignore
+    }
+  };
+
+  const handleTestPaperLifecycle = async () => {
+    setTestingSl(true);
+    try {
+      const res = await api.runPaperLifecycleTest();
+      setSlTestResult(res.steps);
+      addToast({
+        type: "success",
+        title: "PAPER SL / OCO Lifecycle Verified",
+        message: "Partial fill -> SL resize -> Trailing SL modify -> Target OCO cancel passed.",
+      });
+      await refreshAll();
+    } catch (err) {
+      addToast({
+        type: "error",
+        title: "PAPER SL Test Failed",
+        message: err instanceof ApiError ? err.message : "Test failed",
+      });
+    } finally {
+      setTestingSl(false);
     }
   };
 
@@ -493,6 +517,33 @@ export function SystemHealthPage() {
                 </li>
               ))}
             </ol>
+          </div>
+
+          {/* Safe Zero-Money PAPER Protective SL Lifecycle Test */}
+          <div className="rounded border border-slate-200 bg-slate-50 p-3 dark:border-[#1E222D] dark:bg-[#0B0E14]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="font-bold uppercase text-slate-700 dark:text-slate-200">
+                  PAPER Broker-SL &amp; OCO Sandbox Test
+                </h4>
+                <p className="text-[11px] text-slate-500">
+                  Tests partial entry fill, automatic SL sizing, trailing SL modification, and Target OCO cancel in PAPER mode with zero real money.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleTestPaperLifecycle}
+                disabled={testingSl || data?.mode.execution_mode !== "PAPER"}
+                className="rounded bg-blue-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+              >
+                {testingSl ? "Simulating..." : "Run PAPER SL / OCO Test"}
+              </button>
+            </div>
+            {slTestResult && (
+              <pre className="mt-2 max-h-40 overflow-auto rounded border border-slate-200 bg-white p-2 font-mono text-[10px] text-slate-700 dark:border-[#1E222D] dark:bg-[#131722] dark:text-slate-300">
+                {JSON.stringify(slTestResult, null, 2)}
+              </pre>
+            )}
           </div>
 
           {/* Explicit Unlock Control */}

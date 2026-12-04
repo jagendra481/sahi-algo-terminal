@@ -37,6 +37,7 @@ Run this checklist in **PAPER mode** during live NSE/BSE market hours (`09:15–
 - [ ] Place 1 PAPER Market Buy order → verify:
   - [ ] Order completes (`Completed`), fill price matches live LTP, appears in **Orders**, updates **Positions** with live MTM P&L, and deducts charges + blocks margin accurately.
   - [ ] Square off the PAPER position → verify net qty returns to `0` and Realised P&L updates.
+- [ ] Run **System Health → Run PAPER SL / OCO Test** → verify `1_entry_placed` → `2_partial_fill_sl_placed` → `3_full_fill_sl_resized` → `4_trailing_sl_modified` → `5_target_filled_oco_cancelled_sl` all succeed in PAPER mode with zero real money, and check `"SL placed at broker automatically after every entry"` is green while LIVE stays LOCKED.
 
 ## 6. Risk Engine & Safety Controls Check
 - [ ] Open **Risk** / **System Health** → review `max_daily_loss_inr`, `max_order_value_inr`, `max_position_value_inr`, `max_qty_per_order`, and `block_on_stale_feed = true`.

@@ -72,6 +72,15 @@ export interface PlaceOrderPayload {
   market_protection?: number;
   variant: "REGULAR" | "AMO";
   reference_ltp?: number;
+  protective?: {
+    enabled?: boolean;
+    sl_order_type?: "SL-MKT" | "SL-LMT";
+    sl_pct?: number;
+    sl_pts?: number;
+    target_pct?: number;
+    target_pts?: number;
+    trailing_sl_pct?: number;
+  };
 }
 
 export interface StrategyUpsertPayload {
@@ -197,6 +206,32 @@ export const api = {
 
   getTradesForOrder: (orderId: string) =>
     request<{ trades: Trade[] }>(`/api/orders/${encodeURIComponent(orderId)}/trades`),
+
+  getProtectiveBrackets: () =>
+    request<{ brackets: Record<string, unknown>[] }>("/api/orders/brackets"),
+
+  reconcileProtectiveBrackets: () =>
+    request<{ ran: boolean; reattached: number; unprotected_found: number; recovered: number; squared_off: number }>(
+      "/api/orders/brackets/reconcile",
+      { method: "POST" }
+    ),
+
+  runPaperLifecycleTest: (body?: {
+    symbol?: string;
+    qty?: number;
+    entry_price?: number;
+    sl_pct?: number;
+    target_pct?: number;
+    trailing_sl_pct?: number;
+    sl_order_type?: "SL-MKT" | "SL-LMT";
+  }) =>
+    request<{ ok: boolean; execution_mode: ExecutionMode; steps: Record<string, unknown>[]; bracket: Record<string, unknown> }>(
+      "/api/orders/paper/test-lifecycle",
+      {
+        method: "POST",
+        body: JSON.stringify(body ?? {}),
+      }
+    ),
 
   searchInstruments: (
     q: string,

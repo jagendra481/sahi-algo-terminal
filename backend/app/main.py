@@ -45,6 +45,7 @@ from app.services.multichart_service import MultiChartService
 from app.services.options_service import OptionsService
 from app.services.order_manager import OrderManager
 from app.services.portfolio_service import PortfolioService
+from app.services.protective_orders import ProtectiveOrderManager
 from app.services.reconciliation_service import ReconciliationService
 from app.services.report_service import ReportService
 from app.strategy_engine.runner import StrategyRunner
@@ -98,20 +99,49 @@ async def lifespan(app: FastAPI):
     strategy_runner = StrategyRunner(candle_service, order_manager, event_bus, options_service=options_service)
     risk_engine = RiskEngine(settings, auth_service, marketdata_service, event_bus)
     alert_service = AlertService(settings, event_bus)
+    protective_manager = ProtectiveOrderManager(
+        broker,
+        paper_broker,
+        auth_service,
+        instrument_service,
+        marketdata_service,
+        alert_service,
+        event_bus,
+    )
     multichart_service = MultiChartService(marketdata_service, alert_service, event_bus)
     report_service = ReportService()
     reconciliation_service = ReconciliationService(
         auth_service, portfolio_service, strategy_runner, alert_service, event_bus
     )
 
-    # Wire cross-service risk & alert callbacks
+    # Wire cross-service risk, protective SL/OCO & alert callbacks
     setattr(portfolio_service, "_cancel_order_cb", order_manager.cancel_order)
     order_manager.attach_risk_and_alerts(risk_engine, alert_service)
+    order_manager.attach_protective_manager(protective_manager)
+    strategy_runner.attach_protective_manager(protective_manager)
+    protective_manager.attach_callbacks(
+        portfolio_service=portfolio_service,
+        strategy_sync_cb=strategy_runner.sync_bracket_exit,
+    )
+    reconciliation_service.attach_protective_manager(protective_manager)
     risk_engine.attach_callbacks(
         alert_service=alert_service,
         portfolio_provider=portfolio_service,
         strategy_stopper=strategy_runner.stop_all_strategies,
     )
+
+    def _on_tick_protective(tick: Any) -> None:
+        if not protective_manager._brackets:
+            return
+        try:
+            task = asyncio.create_task(protective_manager.on_tick(tick))
+            task.add_done_callback(
+                lambda t: logger.warning("Protective trailing tick error: %s", t.exception())
+                if not t.cancelled() and t.exception() is not None
+                else None
+            )
+        except RuntimeError:
+            pass
 
     # Wire live ticks to CandleService, PaperBroker, MultiChart alerts & StrategyRunner
     def _on_tick_strategy(tick: Any) -> None:
@@ -129,6 +159,7 @@ async def lifespan(app: FastAPI):
 
     marketdata_service.register_tick_listener(candle_service.on_tick)
     marketdata_service.register_tick_listener(paper_broker.on_tick)
+    marketdata_service.register_tick_listener(_on_tick_protective)
     marketdata_service.register_tick_listener(multichart_service.on_tick)
     marketdata_service.register_tick_listener(_on_tick_strategy)
 
@@ -157,6 +188,7 @@ async def lifespan(app: FastAPI):
         candle_service=candle_service,
         order_manager=order_manager,
         portfolio_service=portfolio_service,
+        protective_manager=protective_manager,
         options_service=options_service,
         multichart_service=multichart_service,
         strategy_runner=strategy_runner,
@@ -185,6 +217,10 @@ async def lifespan(app: FastAPI):
             await portfolio_service.sync_orders()
         except Exception as exc:
             logger.warning("Initial order sync failed: %s", exc)
+    try:
+        await protective_manager.reconcile_startup_brackets()
+    except Exception as exc:
+        logger.warning("Startup protective bracket reconciliation failed: %s", exc)
 
     scheduler = AsyncIOScheduler(timezone=IST)
     scheduler.add_job(

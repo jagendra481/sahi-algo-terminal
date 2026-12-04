@@ -194,6 +194,24 @@ class OrderRequestDTO(BaseModel):
     variant: OrderVariant = "REGULAR"
 
 
+class ProtectiveSpec(BaseModel):
+    """Automatic broker-side SL / Target / Trailing OCO protection attached to an entry order."""
+
+    enabled: bool = True
+    sl_order_type: Literal["SL-MKT", "SL-LMT"] = "SL-MKT"
+    sl_trigger_price: float = Field(default=0.0, ge=0.0)
+    sl_limit_price: float = Field(default=0.0, ge=0.0)
+    sl_pct: float = Field(default=0.0, ge=0.0)
+    sl_pts: float = Field(default=0.0, ge=0.0)
+    sl_limit_buffer_pct: float = Field(default=2.0, ge=0.1, le=25.0)
+    target_price: float = Field(default=0.0, ge=0.0)
+    target_pct: float = Field(default=0.0, ge=0.0)
+    target_pts: float = Field(default=0.0, ge=0.0)
+    trailing_sl_pct: float = Field(default=0.0, ge=0.0)
+    trailing_sl_pts: float = Field(default=0.0, ge=0.0)
+    default_live_sl_pct: float = Field(default=10.0, ge=0.5, le=90.0)
+
+
 class ModifyOrderRequestDTO(BaseModel):
     qty: int | None = Field(default=None, gt=0)
     price: float | None = Field(default=None, ge=0.0)
