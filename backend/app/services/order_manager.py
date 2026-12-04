@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from app.broker.base import (
     BrokerAdapter,
+    BrokerError,
     BrokerIpNotAllowedError,
     BrokerMaintenanceError,
     BrokerTimeoutError,
@@ -111,47 +112,99 @@ class OrderManager:
         self, exchange_segment: str, symbol: str
     ) -> tuple[int, int, int]:
         """Return (instrument_id, freeze_quantity, lot_size) from scrip master DB."""
+        iid, freeze_qty, lot_size, _ = await self._resolve_instrument_detail(
+            exchange_segment, symbol
+        )
+        return iid, freeze_qty, lot_size
+
+    async def _resolve_instrument_detail(
+        self, exchange_segment: str, symbol: str
+    ) -> tuple[int, int, int, str]:
+        """Return (instrument_id, freeze_quantity, lot_size, instrument_type) from scrip master DB."""
         factory = get_session_factory()
         async with factory() as session:
             inst = await self._instruments.get_by_symbol(session, symbol, segment=exchange_segment)
             if inst is None:
-                return 0, 0, 1
-            return inst.id, inst.freeze_quantity, max(1, inst.lot_size)
+                return 0, 0, 1, ""
+            return inst.id, inst.freeze_quantity, max(1, inst.lot_size), (inst.instrument_type or "")
+
+    async def _resolve_paper_ref_price(
+        self, iid: int, explicit_price: float
+    ) -> float:
+        """Resolve rupee price for PAPER margin from explicit order price, tick cache, or read-only REST LTP."""
+        if explicit_price > 0:
+            return explicit_price
+        tick = self._md.get_latest_tick(iid)
+        if tick is not None and tick.last_trade_price > 0:
+            return tick.last_trade_price
+        if iid > 0 and self._auth.is_authenticated:
+            try:
+                quotes = await self._broker.get_quotes([iid])
+                q = quotes.get(iid)
+                if q is not None and q.last_trade_price > 0:
+                    return q.last_trade_price
+            except BrokerError:
+                pass
+        return 0.0
 
     async def quote_order_margin(self, req: OrderRequestDTO) -> MarginQuoteDTO:
-        if self._auth.execution_mode == "PAPER" and not self._auth.is_authenticated:
-            iid, _, _ = await self._resolve_instrument_meta(req.exchange_segment, req.symbol)
-            tick = self._md.get_latest_tick(iid)
-            return self._paper.quote_margin(req, tick.last_trade_price if tick else req.price)
+        # STRICT ISOLATION: In PAPER mode, NEVER call live Sahi funds/margin endpoints
+        # even when signed into Sahi for market data.
+        if self._auth.execution_mode == "PAPER" or not self._auth.is_authenticated:
+            iid, _, _, inst_type = await self._resolve_instrument_detail(
+                req.exchange_segment, req.symbol
+            )
+            ref_price = await self._resolve_paper_ref_price(iid, req.price)
+            return self._paper.quote_margin(req, ref_price, instrument_type=inst_type)
 
-        if self._auth.is_authenticated:
-            try:
-                return await self._broker.get_order_margin(req)
-            except BrokerMaintenanceError:
-                self._bus.emit_log(
-                    "WARNING",
-                    "MAINTENANCE",
-                    "Margin endpoint unavailable during Sahi 04:45-07:00 IST maintenance.",
-                )
-                raise
-        iid, _, _ = await self._resolve_instrument_meta(req.exchange_segment, req.symbol)
-        tick = self._md.get_latest_tick(iid)
-        return self._paper.quote_margin(req, tick.last_trade_price if tick else req.price)
+        try:
+            quote = await self._broker.get_order_margin(req)
+            if quote.qty == 0:
+                quote.qty = req.qty
+            if quote.price_used == 0.0 and req.price > 0:
+                quote.price_used = req.price
+            if quote.total_required == 0.0:
+                quote.total_required = quote.required_margin
+            quote.account_mode = "LIVE"
+            return quote
+        except BrokerMaintenanceError:
+            self._bus.emit_log(
+                "WARNING",
+                "MAINTENANCE",
+                "Margin endpoint unavailable during Sahi 04:45-07:00 IST maintenance.",
+            )
+            raise
 
     async def quote_basket_margin(self, legs: list[OrderRequestDTO]) -> MarginQuoteDTO:
-        if self._auth.is_authenticated:
-            return await self._broker.get_basket_margin(legs)
+        if self._auth.execution_mode == "LIVE" and self._auth.is_authenticated:
+            quote = await self._broker.get_basket_margin(legs)
+            quote.account_mode = "LIVE"
+            return quote
+
         total_req = 0.0
+        total_charges = 0.0
+        total_qty = 0
         avail = self._paper.get_funds().intraday_and_fno_selling
         for leg in legs:
-            iid, _, _ = await self._resolve_instrument_meta(leg.exchange_segment, leg.symbol)
-            tick = self._md.get_latest_tick(iid)
-            q = self._paper.quote_margin(leg, tick.last_trade_price if tick else leg.price)
+            iid, _, _, inst_type = await self._resolve_instrument_detail(
+                leg.exchange_segment, leg.symbol
+            )
+            ref_price = await self._resolve_paper_ref_price(iid, leg.price)
+            q = self._paper.quote_margin(leg, ref_price, instrument_type=inst_type)
             total_req += q.required_margin
+            total_charges += q.charges
+            total_qty += leg.qty
+        total_req = round(total_req, 2)
         return MarginQuoteDTO(
-            required_margin=round(total_req, 2),
+            required_margin=total_req,
             available_margin=avail,
             affordable=avail >= total_req,
+            qty=total_qty,
+            charges=round(total_charges, 2),
+            total_required=total_req,
+            account_mode="PAPER",
+            is_estimated=any(l.exchange_segment in ("NFO", "BFO") for l in legs),
+            margin_note="PAPER simulated basket margin + est. charges",
         )
 
     async def place_order(
@@ -179,7 +232,7 @@ class OrderManager:
                 if existing.scalar_one_or_none() is not None:
                     raise BrokerValidationError(f"Signal {sig} already executed.")
 
-            iid, freeze_qty, lot_size = await self._resolve_instrument_meta(
+            iid, freeze_qty, lot_size, inst_type = await self._resolve_instrument_detail(
                 req.exchange_segment, req.symbol
             )
             ok_qty, qty_err = validate_order_quantity(
@@ -191,7 +244,20 @@ class OrderManager:
             if not ok_qty:
                 raise BrokerValidationError(qty_err or f"Invalid quantity {req.qty} for {req.symbol}.")
 
-            tick = self._md.get_latest_tick(iid)
+            instrument_tick_fresh: bool | None = None
+            feed_reason: str | None = None
+            if (
+                isinstance(self._md, MarketDataService)
+                and self._risk_engine is not None
+                and getattr(self._risk_engine.limits, "block_on_stale_feed", False)
+                and not is_exit
+            ):
+                instrument_tick_fresh, fallback_tick, feed_reason = (
+                    await self._md.ensure_fresh_quote(iid)
+                )
+                tick = fallback_tick or self._md.get_latest_tick(iid)
+            else:
+                tick = self._md.get_latest_tick(iid)
             ltp = tick.last_trade_price if tick and tick.last_trade_price > 0 else reference_ltp
 
             # Backend Risk Engine check (never bypassed)
@@ -208,7 +274,22 @@ class OrderManager:
                     open_positions_count=open_cnt,
                     current_symbol_qty=cur_qty,
                     is_exit=is_exit,
+                    instrument_id=iid,
+                    instrument_tick_fresh=instrument_tick_fresh,
+                    feed_reason=feed_reason,
                 )
+
+            # Pre-order PAPER margin validation using ONLY local PaperBroker funds & estimate
+            if self._auth.execution_mode == "PAPER" and not is_exit:
+                paper_quote = self._paper.quote_margin(
+                    req, ltp, instrument_type=inst_type
+                )
+                if paper_quote.required_margin > 0 and not paper_quote.affordable:
+                    raise BrokerValidationError(
+                        f"Insufficient PAPER funds: required ₹{paper_quote.required_margin:,.2f} exceeds available ₹{paper_quote.available_margin:,.2f}.",
+                        status=400,
+                        code="INSUFFICIENT_PAPER_FUNDS",
+                    )
 
             slices = slice_quantity(req.qty, freeze_qty)
             if len(slices) > 1:

@@ -44,8 +44,16 @@ export interface FeedHealth {
   order_feed_connected: boolean;
   feed_stale: boolean;
   subscribed_count: number;
+  subscription_limit?: number;
   last_tick_at: string | null;
   rest_latency_ms: number | null;
+  state?: "CONNECTED" | "DEGRADED" | "RECONNECTING" | "DISCONNECTED";
+  status_reason?: string;
+  last_ws_error?: string | null;
+  last_close_code?: number | null;
+  reconnect_attempts?: number;
+  next_reconnect_at?: string | null;
+  rest_fallback_active?: boolean;
 }
 
 export interface DashboardSummary {
@@ -343,6 +351,13 @@ export interface MarginQuote {
   required_margin: number;
   available_margin: number;
   affordable: boolean;
+  price_used?: number;
+  qty?: number;
+  charges?: number;
+  total_required?: number;
+  account_mode?: "PAPER" | "LIVE" | string;
+  is_estimated?: boolean;
+  margin_note?: string;
 }
 
 export interface OrderTicketDraft {

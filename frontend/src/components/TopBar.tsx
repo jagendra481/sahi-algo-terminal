@@ -27,6 +27,7 @@ export function TopBar() {
     setTheme,
     session,
     feed,
+    setFeed,
     setShowLoginModal,
     refreshAll,
     addToast,
@@ -39,6 +40,38 @@ export function TopBar() {
   const [confirmLiveModal, setConfirmLiveModal] = useState(false);
   const [liveAck, setLiveAck] = useState(false);
   const [confirmKillModal, setConfirmKillModal] = useState(false);
+  const [reconnectingFeed, setReconnectingFeed] = useState(false);
+
+  const handleReconnectFeed = async () => {
+    setReconnectingFeed(true);
+    try {
+      const res = await api.reconnectFeed();
+      if (res.feed) setFeed(res.feed);
+      addToast({
+        type: res.ok ? "success" : "warning",
+        title: res.ok ? "Market Feed Reconnected" : "Feed Reconnect Initiated",
+        message: res.feed?.status_reason ?? undefined,
+      });
+      await refreshAll();
+    } catch (err) {
+      addToast({
+        type: "error",
+        title: "Feed Reconnect Failed",
+        message: err instanceof ApiError ? err.message : "Unable to reconnect feed",
+      });
+    } finally {
+      setReconnectingFeed(false);
+    }
+  };
+
+  const mktFeedTooltip = [
+    `State: ${feed.state ?? (feed.market_feed_connected ? "CONNECTED" : "DISCONNECTED")}`,
+    `Reason: ${feed.status_reason ?? (feed.feed_stale ? "No fresh ticks received" : "OK")}`,
+    `Subscriptions: ${feed.subscribed_count} / ${feed.subscription_limit ?? 1000}`,
+    `Last tick: ${feed.last_tick_at ? new Date(feed.last_tick_at).toLocaleTimeString() : "never"}`,
+    `WS error: ${feed.last_ws_error ?? "none"}${feed.last_close_code != null ? ` (code ${feed.last_close_code})` : ""}`,
+    `Reconnect attempts: ${feed.reconnect_attempts ?? 0}`,
+  ].join("\n");
 
   useEffect(() => {
     setCountdown(session?.expires_in_seconds ?? null);
@@ -106,9 +139,34 @@ export function TopBar() {
           </div>
 
           <div className="hidden items-center gap-2 md:flex">
-            <StatusPill label="REST" ok={Boolean(session?.authenticated)} />
-            <StatusPill label="MKT FEED" ok={feed.market_feed_connected} stale={feed.feed_stale} />
-            <StatusPill label="ORD FEED" ok={feed.order_feed_connected} />
+            <StatusPill
+              label="REST"
+              ok={Boolean(session?.authenticated)}
+              tooltip={session?.authenticated ? "Sahi REST session active" : "Not signed in to Sahi"}
+            />
+            <StatusPill
+              label="MKT FEED"
+              ok={feed.market_feed_connected}
+              stale={feed.feed_stale}
+              tooltip={mktFeedTooltip}
+            />
+            {(feed.feed_stale || !feed.market_feed_connected) && session?.authenticated && (
+              <button
+                type="button"
+                onClick={handleReconnectFeed}
+                disabled={reconnectingFeed}
+                title={mktFeedTooltip}
+                className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-500 hover:bg-amber-500/20 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-2.5 w-2.5 ${reconnectingFeed ? "animate-spin" : ""}`} />
+                Reconnect feed
+              </button>
+            )}
+            <StatusPill
+              label="ORD FEED"
+              ok={feed.order_feed_connected}
+              tooltip={feed.order_feed_connected ? "Order-update stream connected" : "Order stream disconnected"}
+            />
           </div>
 
           {/* Market Hours Badge */}
@@ -309,7 +367,17 @@ export function TopBar() {
   );
 }
 
-function StatusPill({ label, ok, stale }: { label: string; ok: boolean; stale?: boolean }) {
+function StatusPill({
+  label,
+  ok,
+  stale,
+  tooltip,
+}: {
+  label: string;
+  ok: boolean;
+  stale?: boolean;
+  tooltip?: string;
+}) {
   const color = stale
     ? "bg-amber-500/15 text-amber-400 border-amber-500/30"
     : ok
@@ -317,7 +385,10 @@ function StatusPill({ label, ok, stale }: { label: string; ok: boolean; stale?: 
     : "bg-slate-500/10 text-slate-400 border-slate-500/20";
   const dot = stale ? "bg-amber-400" : ok ? "bg-emerald-400" : "bg-slate-500";
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[10px] font-semibold ${color}`}>
+    <span
+      title={tooltip}
+      className={`inline-flex cursor-help items-center gap-1.5 rounded border px-2 py-0.5 text-[10px] font-semibold ${color}`}
+    >
       <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
       {label}
     </span>

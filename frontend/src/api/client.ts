@@ -130,7 +130,19 @@ export const api = {
     ),
 
   getFundsAndSummary: () =>
-    request<{ funds: Record<string, number>; summary: DashboardSummary }>("/api/account/funds"),
+    request<{ account_mode?: ExecutionMode; funds: Record<string, number>; summary: DashboardSummary }>("/api/account/funds"),
+
+  resetPaperAccount: (initialCapital = 1000000) =>
+    request<{
+      ok: boolean;
+      account_mode: ExecutionMode;
+      initial_capital: number;
+      funds: Record<string, number>;
+      summary: DashboardSummary;
+    }>("/api/account/paper/reset", {
+      method: "POST",
+      body: JSON.stringify({ initial_capital: initialCapital }),
+    }),
 
   getPositions: () => request<{ positions: Position[] }>("/api/portfolio/positions"),
 
@@ -226,6 +238,16 @@ export const api = {
     }),
 
   getCachedTicks: () => request<{ ticks: Record<string, Tick> }>("/api/marketdata/ticks"),
+
+  reconnectFeed: () =>
+    request<{ ok: boolean; feed: FeedHealth }>("/api/marketdata/reconnect", {
+      method: "POST",
+    }),
+
+  getFeedDiagnostics: () =>
+    request<FeedHealth & { per_instrument?: Record<string, unknown>; subscribed_ids?: number[] }>(
+      "/api/marketdata/feed-diagnostics"
+    ),
 
   getCandles: (instrumentId: number, timeframe: Timeframe, days = 5) =>
     request<{ instrument_id: number; timeframe: Timeframe; candles: Candle[] }>(

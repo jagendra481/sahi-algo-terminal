@@ -30,7 +30,7 @@ async def websocket_relay(websocket: WebSocket) -> None:
     try:
         while True:
             try:
-                msg = await asyncio.wait_for(queue.get(), timeout=20.0)
+                msg = await asyncio.wait_for(queue.get(), timeout=15.0)
                 await websocket.send_json(msg)
             except asyncio.TimeoutError:
                 await websocket.send_json(

@@ -170,6 +170,13 @@ class MarginQuoteDTO(BaseModel):
     required_margin: float
     available_margin: float
     affordable: bool
+    price_used: float = 0.0
+    qty: int = 0
+    charges: float = 0.0
+    total_required: float = 0.0
+    account_mode: str = "LIVE"
+    is_estimated: bool = False
+    margin_note: str = ""
 
 
 class OrderRequestDTO(BaseModel):

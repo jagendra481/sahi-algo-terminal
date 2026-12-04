@@ -800,6 +800,11 @@ class SahiBrokerAdapter(BrokerAdapter):
                 logger.warning("SahiFeed consume stopped (close_code=%s): %s", close_code, exc)
                 if self._loop and not self._loop.is_closed():
                     self._loop.call_soon_threadsafe(on_stream_error, str(exc), close_code)
+            else:
+                if self._feed is feed and self._loop and not self._loop.is_closed():
+                    self._loop.call_soon_threadsafe(
+                        on_stream_error, "SahiFeed consumer loop exited cleanly", None
+                    )
 
         self._feed_thread = threading.Thread(
             target=_consume_worker,

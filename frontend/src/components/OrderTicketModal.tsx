@@ -424,25 +424,84 @@ export function OrderTicketModal() {
             </div>
           </div>
 
-          {/* Estimated Order Value & Margin Panel */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] dark:border-[#1E222D] dark:bg-[#0B0E14]">
-            <span>
-              Est. Value: <strong className="font-mono">₹{estOrderValue.toLocaleString()}</strong>
-            </span>
-            {margin ? (
-              <>
-                <span>
-                  Req Margin: <strong className="font-mono">₹{margin.required_margin.toLocaleString()}</strong>
+          {/* Estimated Order Value & Margin Breakdown Panel */}
+          <div className="space-y-1.5 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] dark:border-[#1E222D] dark:bg-[#0B0E14]">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-300">
+                Margin Breakdown
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                    (margin?.account_mode ?? session?.execution_mode ?? "PAPER") === "PAPER"
+                      ? "bg-blue-500/15 text-blue-600 dark:text-blue-400"
+                      : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                  }`}
+                >
+                  {margin?.account_mode ?? session?.execution_mode ?? "PAPER"}
                 </span>
-                <span>
-                  Avail: <strong className="font-mono">₹{margin.available_margin.toLocaleString()}</strong>
-                </span>
-                <span className={margin.affordable ? "font-bold text-emerald-600 dark:text-emerald-400" : "font-bold text-red-600 dark:text-red-400"}>
+                {margin?.is_estimated && (
+                  <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-amber-600 dark:text-amber-400">
+                    estimated
+                  </span>
+                )}
+              </span>
+              {margin ? (
+                <span
+                  className={
+                    margin.affordable
+                      ? "font-bold text-emerald-600 dark:text-emerald-400"
+                      : "font-bold text-red-600 dark:text-red-400"
+                  }
+                >
                   {margin.affordable ? "OK" : "INSUFFICIENT"}
                 </span>
+              ) : (
+                <span className="text-slate-400">Est. Value: ₹{estOrderValue.toLocaleString()}</span>
+              )}
+            </div>
+
+            {margin ? (
+              <>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Price used:</span>
+                    <span className="font-mono font-semibold tabular-nums">
+                      ₹{(margin.price_used && margin.price_used > 0 ? margin.price_used : effectiveLtp).toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Qty:</span>
+                    <span className="font-mono font-semibold tabular-nums">{margin.qty || computedQty}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Est. Charges:</span>
+                    <span className="font-mono tabular-nums">₹{(margin.charges ?? 0).toLocaleString()}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">
+                      Req{margin.is_estimated ? " (est.)" : ""}:
+                    </span>
+                    <span className="font-mono font-bold tabular-nums">
+                      ₹{(margin.total_required ?? margin.required_margin).toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between border-t border-slate-200 pt-1 dark:border-[#1E222D]">
+                  <span className="text-slate-500">
+                    Avail ({margin.account_mode ?? session?.execution_mode ?? "PAPER"}):
+                  </span>
+                  <strong className="font-mono text-slate-900 tabular-nums dark:text-slate-100">
+                    ₹{margin.available_margin.toLocaleString()}
+                  </strong>
+                </div>
+                {margin.margin_note && (
+                  <div className="text-[10px] text-slate-500">{margin.margin_note}</div>
+                )}
               </>
             ) : (
-              <span className="text-slate-400">Qty: {computedQty}</span>
+              <div className="flex justify-between text-slate-500">
+                <span>Price: ₹{effectiveLtp.toLocaleString()}</span>
+                <span>Qty: {computedQty}</span>
+              </div>
             )}
           </div>
 

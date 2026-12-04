@@ -110,22 +110,72 @@ class PaperBroker:
     def register_instrument_id(self, exchange_segment: str, symbol: str, instrument_id: int) -> None:
         self._instrument_ids[(exchange_segment, symbol)] = instrument_id
 
-    def quote_margin(self, req: OrderRequestDTO, ref_price: float) -> MarginQuoteDTO:
-        price = req.price if req.price > 0 else ref_price
+    def quote_margin(
+        self,
+        req: OrderRequestDTO,
+        ref_price: float,
+        *,
+        instrument_type: str = "",
+        spot_hint: float = 0.0,
+    ) -> MarginQuoteDTO:
+        price = round(req.price if req.price > 0 else max(0.0, ref_price), 2)
         notional = price * req.qty
-        if req.product == "I":
-            factor = 0.20  # 5x intraday leverage
-        elif req.exchange_segment in ("NFO", "BFO"):
-            factor = 0.15 if req.txn_type == "S" else 1.0
+        charges = (
+            estimate_indian_charges(
+                turnover=notional,
+                txn_type=req.txn_type,
+                segment=req.exchange_segment,
+                product=req.product,
+            )
+            if price > 0
+            else 0.0
+        )
+
+        is_estimated = False
+        margin_note = ""
+        if req.exchange_segment in ("NFO", "BFO"):
+            is_estimated = True
+            itype = instrument_type.upper()
+            is_fut = itype.startswith("FUT")
+            if req.txn_type == "S" or is_fut:
+                est_base = max(notional, spot_hint * req.qty) if spot_hint > 0 else notional
+                base_margin = round(est_base * 0.20, 2)
+                margin_note = "Estimated F&O SPAN+Exposure + charges (PAPER)"
+            else:
+                base_margin = round(notional, 2)
+                margin_note = "Estimated Option Buy premium + charges (PAPER)"
+            required = round(base_margin + charges, 2)
+            total_required = required
+        elif req.product == "I":
+            required = round(notional * 0.20, 2)
+            total_required = round(required + charges, 2)
+            margin_note = "Intraday Equity 5x margin (PAPER)"
+        elif req.product == "F":
+            required = round(notional * 0.25, 2)
+            total_required = round(required + charges, 2)
+            margin_note = "MTF 4x margin (PAPER)"
         else:
-            factor = 1.0
-        required = round(notional * factor, 2)
+            if req.txn_type == "S":
+                required = round(charges, 2)
+                margin_note = "Delivery Equity Sell (est. charges only, PAPER)"
+            else:
+                required = round(notional + charges, 2)
+                margin_note = "Delivery Equity (qty × price + est. charges, PAPER)"
+            total_required = required
+
         funds = self.get_funds()
         avail = funds.stocks_delivery if req.product == "C" else funds.intraday_and_fno_selling
         return MarginQuoteDTO(
             required_margin=required,
             available_margin=avail,
-            affordable=avail >= required,
+            affordable=avail >= total_required,
+            price_used=price,
+            qty=req.qty,
+            charges=charges,
+            total_required=total_required,
+            account_mode="PAPER",
+            is_estimated=is_estimated,
+            margin_note=margin_note,
         )
 
     def place_order(

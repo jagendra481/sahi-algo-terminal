@@ -129,6 +129,9 @@ class RiskEngine:
         current_symbol_qty: int = 0,
         is_exit: bool = False,
         now_ist: datetime | None = None,
+        instrument_id: int | None = None,
+        instrument_tick_fresh: bool | None = None,
+        feed_reason: str | None = None,
     ) -> None:
         """Synchronously enforce all hard backend risk rules before order routing."""
         # 1. Kill switch blocks all non-exit orders
@@ -138,9 +141,24 @@ class RiskEngine:
                 f"Global Kill Switch is ACTIVE ({self._kill_reason or 'manual'}).",
             )
 
-        # 2. Stale / disconnected feed check (allow risk-reducing exits!)
-        if self._limits.block_on_stale_feed and not is_exit and self._md.is_feed_stale():
-            self._reject("STALE_FEED", "Market data feed is stale or disconnected.")
+        # 2. Stale / disconnected feed check on target instrument (allow risk-reducing exits!)
+        if self._limits.block_on_stale_feed and not is_exit:
+            is_stale = (
+                (not instrument_tick_fresh)
+                if instrument_tick_fresh is not None
+                else bool(self._md.is_feed_stale())
+            )
+            if is_stale:
+                detail_msg = feed_reason
+                if not detail_msg and hasattr(self._md, "describe_staleness"):
+                    candidate = self._md.describe_staleness(instrument_id)
+                    if isinstance(candidate, str):
+                        detail_msg = candidate
+                self._reject(
+                    "STALE_FEED",
+                    f"Market data feed stale for {req.symbol} ({detail_msg or 'no fresh tick or REST fallback quote available'}).",
+                    {"symbol": req.symbol, "instrument_id": instrument_id, "reason": detail_msg},
+                )
 
         # 3. Trading time window (for REGULAR non-exit orders in LIVE, or if enforced in PAPER)
         now = now_ist or datetime.now(IST)

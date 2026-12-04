@@ -899,7 +899,7 @@ class OptionsService:
             for leg in legs[:10]
         ]
 
-        if self._auth.is_authenticated:
+        if self._auth.execution_mode == "LIVE" and self._auth.is_authenticated:
             try:
                 quote = await self._broker.get_basket_margin(order_reqs)
                 return {
@@ -907,11 +907,13 @@ class OptionsService:
                     "available_margin": quote.available_margin,
                     "affordable": quote.affordable,
                     "source": "sahi_basket_margin",
+                    "account_mode": "LIVE",
+                    "is_estimated": False,
                 }
             except BrokerError as exc:
                 logger.info("Sahi basket margin unavailable (%s); returning estimated margin.", exc.message)
 
-        # Paper / fallback estimate: sum of buy premiums + hedged short margin approx 20% notional
+        # Paper / fallback estimate: use ONLY PaperBroker virtual balance (never live Sahi funds)
         est_req = 0.0
         has_buy_hedge = any(l.txn_type == "B" for l in order_reqs)
         for leg in legs:
@@ -924,12 +926,14 @@ class OptionsService:
                 base_notional = max(strike * qty, px * qty)
                 factor = 0.08 if has_buy_hedge else 0.18
                 est_req += base_notional * factor
-        avail = 1_000_000.0
+        avail = self._om._paper.get_funds().intraday_and_fno_selling
         return {
             "required_margin": round(est_req, 2),
             "available_margin": avail,
             "affordable": avail >= est_req,
             "source": "estimated",
+            "account_mode": self._auth.execution_mode,
+            "is_estimated": True,
         }
 
     async def place_basket_orders(

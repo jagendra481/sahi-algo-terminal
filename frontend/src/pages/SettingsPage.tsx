@@ -5,7 +5,7 @@ import { LogConsole } from "../components/LogConsole";
 import { useTerminalStore } from "../store/useTerminalStore";
 
 export function SettingsPage() {
-  const { session, setShowLoginModal, addToast } = useTerminalStore();
+  const { session, setShowLoginModal, addToast, refreshAll, summary } = useTerminalStore();
 
   const [tgToken, setTgToken] = useState("");
   const [tgChat, setTgChat] = useState("");
@@ -15,6 +15,29 @@ export function SettingsPage() {
   const [smtpPass, setSmtpPass] = useState("");
   const [smtpTo, setSmtpTo] = useState("");
   const [egressIp, setEgressIp] = useState<string | null>(null);
+  const [paperCapital, setPaperCapital] = useState(1000000);
+  const [resettingPaper, setResettingPaper] = useState(false);
+
+  const handleResetPaper = async () => {
+    setResettingPaper(true);
+    try {
+      const res = await api.resetPaperAccount(paperCapital);
+      addToast({
+        type: "success",
+        title: "Paper Balance Reset",
+        message: `Virtual capital set to ₹${res.initial_capital.toLocaleString("en-IN")} (PAPER).`,
+      });
+      await refreshAll();
+    } catch (err) {
+      addToast({
+        type: "error",
+        title: "Paper Reset Failed",
+        message: err instanceof ApiError ? err.message : "Failed to reset paper account",
+      });
+    } finally {
+      setResettingPaper(false);
+    }
+  };
 
   useEffect(() => {
     api
@@ -192,6 +215,42 @@ export function SettingsPage() {
               onChange={(e) => setSmtpTo(e.target.value)}
               className="col-span-2 rounded border border-slate-300 bg-slate-50 px-2 py-1.5 text-slate-900 placeholder:text-slate-400 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
             />
+          </div>
+        </div>
+      </div>
+
+      {/* Paper Trading Virtual Balance Card */}
+      <div className="rounded-md border border-slate-200 bg-white p-4 dark:border-[#1E222D] dark:bg-[#131722]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-2 font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+              Paper Trading Virtual Account
+              <span className="rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-bold text-blue-500">
+                PAPER
+              </span>
+            </h3>
+            <p className="mt-1 text-[11px] text-slate-500">
+              Current available virtual balance: <strong className="font-mono text-slate-900 dark:text-slate-100">₹{summary.available_funds.toLocaleString("en-IN")}</strong>. Reset clears simulated paper positions/orders and restores starting capital.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="number"
+              min={1000}
+              step={10000}
+              value={paperCapital}
+              onChange={(e) => setPaperCapital(Math.max(1000, Number(e.target.value) || 1000000))}
+              className="w-36 rounded border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-slate-900 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
+            />
+            <button
+              type="button"
+              onClick={handleResetPaper}
+              disabled={resettingPaper}
+              className="flex items-center gap-1 rounded bg-blue-600 px-3 py-1.5 font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${resettingPaper ? "animate-spin" : ""}`} />
+              Reset Paper Balance
+            </button>
           </div>
         </div>
       </div>

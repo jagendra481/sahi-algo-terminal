@@ -267,3 +267,20 @@ async def remove_watchlist_item(
     )
     await db.commit()
     return {"ok": True}
+
+
+@router.get("/feed-diagnostics")
+async def get_feed_diagnostics(
+    container: AppContainer = Depends(get_container),
+) -> dict[str, object]:
+    """Return full market-data feed state machine, WS errors, and per-instrument tick timestamps."""
+    return container.marketdata_service.get_diagnostics()
+
+
+@router.post("/reconnect")
+async def reconnect_market_feed(
+    container: AppContainer = Depends(get_container),
+) -> dict[str, object]:
+    """Manually trigger WebSocket feed reconnect, re-subscription, and REST warmup."""
+    health = await container.marketdata_service.reconnect()
+    return {"ok": bool(health.get("market_feed_connected")), "feed": health}
