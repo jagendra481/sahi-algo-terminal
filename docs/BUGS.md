@@ -1,0 +1,81 @@
+# Bugs & Known Weak Spots Tracker
+
+Maintained in **stabilization mode**. All fixed items include root cause, resolution, and automated test verification. Open items match the code audit backlog.
+
+---
+
+## Fixed Bugs
+
+### [BUG-004] PAPER Mode Order Ticket Margin Check Leaked Real Sahi Account Funds
+- **Reported Symptom**: In PAPER mode (while signed into Sahi for market data), `OrderTicketModal` `Check Margin` displayed real Sahi balance (`Avail ₹3,392.01`) instead of PAPER balance (`₹10,00,000`).
+- **Root Cause**: `OrderManager.quote_order_margin()`, `OrderManager.quote_basket_margin()`, and `OptionsService.quote_basket_margin()` checked `execution_mode == "PAPER" and not is_authenticated` before falling through to `self._broker.get_order_margin()` / `get_basket_margin()`.
+- **Fix**: Enforced `if self._auth.execution_mode == "PAPER":` first in `order_manager.py` and `options_service.py` so Sahi funds/margin/order endpoints are never called in PAPER mode; added delivery charges (`qty * price + est. charges`), F&O `"estimated"` label, full margin breakdown in `OrderTicketModal`, `PAPER` badges on `AccountTiles`, and `POST /api/account/paper/reset` + Settings balance reset UI.
+- **Tested By**: `tests/test_phase8_feed_and_paper_margin.py::test_paper_mode_margin_isolation_breakdown_and_reset` (`40 passed`).
+
+### [BUG-003] `MKT FEED` Stayed Yellow During Market Hours & Blocked Orders With `RISK_STALE_FEED`
+- **Reported Symptom**: During `OPEN` market hours (`09:15–15:30 IST`), `MKT FEED` stayed yellow and orders failed with `RISK_STALE_FEED`.
+- **Root Cause**:
+  1. `MarketDataService.is_feed_stale()` had no explicit state machine, returned `True` whenever `_last_tick_at` was `None` (even with `0` active subscriptions or after REST quote warmup) or whenever global ticks paused >15s.
+  2. `RiskEngine.validate_order()` judged global staleness rather than the order's target instrument and did not attempt a REST `get_quotes` fallback.
+  3. Non-fatal subscription batch errors tore down `_market_feed_connected`, and dropped `SahiFeed.consume()` threads lacked an auto-reconnect loop or manual UI reconnect button.
+- **Fix**: Added `FeedState` (`CONNECTED` / `DEGRADED` / `RECONNECTING` / `DISCONNECTED`), `status_reason`, per-instrument `_last_tick_at_by_id`, subscription deduplication + `1000`-limit guard, backoff auto-reconnect + resubscription, REST quote fallback loop + pre-order `ensure_fresh_quote()`, `POST /api/marketdata/reconnect`, `GET /api/marketdata/feed-diagnostics`, and `MKT FEED` diagnostic tooltip + Reconnect button in `TopBar`.
+- **Tested By**: `tests/test_phase8_feed_and_paper_margin.py::test_feed_state_machine_reconnect_and_targeted_stale_check` (`40 passed`).
+
+### [BUG-002] F&O Order Ticket Blocked Valid Quantities (`step=65 min=1`)
+- **Reported Symptom**: Typing `65` for NIFTY options triggered browser validation error *"The two nearest valid values are 1 and 66"*.
+- **Root Cause**: `<input type="number" min={1} step={lotSize} />` counted valid steps from `1` (`1, 66, 131...`) instead of multiples of `lotSize`.
+- **Fix**: Switched F&O ticket quantity to **LOTS** (`min=1, step=1` with `+/-` buttons and `lots * lotSize` preview), validated lot-size multiples in code, and grouped duplicate error toasts.
+- **Tested By**: `tests/test_order_lot_validation.py`.
+
+### [BUG-001] Instrument Search Missed NFO/BFO Derivative Contracts (`nifty 26000` Empty)
+- **Reported Symptom**: Searching `nifty 26000` returned 0 results despite >100k loaded instruments.
+- **Root Cause**: Scrip master CSV parsing & search query matching lacked multi-token AND search across underlying, strike, option type, expiry aliases, and normalized symbols.
+- **Fix**: Rewrote `InstrumentService` with in-memory indexed metadata, expired contract filtering, multi-token search, category chips, expiry dropdown, and CE/PE filter.
+- **Tested By**: `tests/test_instrument_search.py`.
+
+---
+
+## Open Weak Spots Backlog (Code Audit Order)
+
+### 1. Market Feed
+- **OPEN-FEED-01 (High)**: `AuthService.rotate_if_possible()` at 06:00:05 IST updates REST credentials without restarting `MarketDataService` / `SahiFeed`.
+- **OPEN-FEED-02 (High)**: Startup/login opens `SahiFeed` with `0` subscriptions instead of auto-subscribing DB watchlist items, open positions, and active strategy symbols.
+- **OPEN-FEED-03 (Medium)**: `CandleService.on_tick()` publishes 8 unthrottled `candle_update` WS messages per tick (`1s`..`1d`).
+- **OPEN-FEED-04 (Medium)**: Fire-and-forget `asyncio.create_task(strategy_runner.on_tick(tick))` in `main.py` can swallow exceptions silently.
+
+### 2. Instrument Mapping (Indices & Options)
+- **OPEN-INST-01 (High)**: Hardcoded fallback IDs (`10854`, `10855`, `10856`, `12027`) and fallback lot sizes (`NIFTY=75` in `OptionChainPage.tsx`) remain in defaults alongside `MIDCPNIFTY`/`SENSEX` `fallback_id=0`.
+- **OPEN-INST-02 (Medium)**: `InstrumentService._ensure_index()` invalidates only on `(db_count, bind_url)`.
+- **OPEN-INST-03 (Low)**: Option chain strike merging compares raw floats (`row.strike` vs `c.strike_price`) without decimal strike normalization.
+
+### 3. Charts & Watchlist
+- **OPEN-CHRT-01 (High)**: `ChartPanel` symbol switch and initial Watchlist load do not call `subscribeInstruments()`, leaving ticks frozen if not subscribed elsewhere.
+- **OPEN-CHRT-02 (High)**: `CandleService.get_candles()` skips Sahi historical fetch whenever `len(cached) >= 50`, leaving gaps after disconnects.
+- **OPEN-CHRT-03 (Medium)**: Global Zustand `liveCandle` slot drops concurrent updates when multiple charts tick in the same frame.
+- **OPEN-CHRT-04 (Low)**: `ChartPanel` recreates the Lightweight Charts canvas on every timeframe click.
+
+### 4. Paper Engine (Positions, P&L, Margin)
+- **OPEN-PPR-01 (High)**: `PaperBroker` positions, cash, trades, and resting open orders live only in RAM and reset on backend restart.
+- **OPEN-PPR-02 (High)**: `PaperBroker.get_funds()` blocks `100%` notional on `NFO`/`BFO` (`product="M"`) open positions instead of realistic ~20% F&O SPAN approximation.
+- **OPEN-PPR-03 (Medium)**: `PortfolioService.square_off_position()` in PAPER mode omits `instrument_id`, `ltp`, and `OrderRecord` DB persistence.
+
+### 5. Order Ticket & Risk Engine
+- **OPEN-RISK-01 (Critical)**: `OrderManager.place_order()` passes empty `positions = []` (`day_pnl = 0`, `open_positions = 0`) in `LIVE` mode, bypassing daily loss and max position limits.
+- **OPEN-RISK-02 (High)**: `PortfolioService.square_off_position()` bypasses `OrderManager` freeze-quantity slicing (`slice_quantity`).
+- **OPEN-RISK-03 (Medium)**: Runtime risk limit updates and kill-switch state reset to `.env` defaults on restart.
+- **OPEN-RISK-04 (Low)**: `OrderTicketModal` sends `price: 0` on offline `MKT` margin checks when `effectiveLtp` is known locally.
+
+### 6. Strategy Engine
+- **OPEN-STRAT-01 (Critical)**: `StrategyRunner._execute_signal()` omits `is_exit=sig.is_exit` when calling `OrderManager.place_order()` and double-counts signals against `RiskEngine.max_orders_per_minute`.
+- **OPEN-STRAT-02 (High)**: Starting a strategy does not subscribe its symbols or warm historical candles, and `_execute_signal()` hardcodes `lot_size=1`.
+- **OPEN-STRAT-03 (High)**: `RUNNING` strategies persisted in SQLite are not restored cleanly on backend reboot.
+- **OPEN-STRAT-04 (Medium)**: SL exits are software-only; automatic broker-side `SL` order placement after entry is not yet implemented.
+
+### 7. Backtesting
+- **OPEN-BT-01 (Medium)**: Python-mode backtest slices `df.iloc[:i+1]` with threadpool overhead per bar ($O(N^2)$) and does not enforce available cash sufficiency on `fixed_qty` entries.
+- **OPEN-BT-02 (Low)**: Sahi `1m` minimum history and expired F&O contract limitations should surface explicit messages for all segments.
+
+### 8. Live Order Flow
+- **OPEN-LIVE-01 (Critical)**: Broker-side SL placement after LIVE fill is missing (tracked in `OPEN-STRAT-04`).
+- **OPEN-LIVE-02 (High)**: `ReconciliationService` flags manual LIVE trades as `RECONCILE_MISMATCH` because it compares Sahi positions only to `StrategyRunner.open_legs` and does not reconcile pending orders.
+- **OPEN-LIVE-03 (Resolved in #1 -> Verify)**: LIVE mode must remain locked until explicit Go-Live checklist verification and user unlock.
