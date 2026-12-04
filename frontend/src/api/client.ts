@@ -8,7 +8,11 @@ import type {
   KeyType,
   MarginQuote,
   OptionChain,
+  OptionExpiryMeta,
+  OptionStructureResponse,
+  OptionUnderlyingPreset,
   Order,
+  PayoffResponse,
   Position,
   SessionStatus,
   StrategyRecord,
@@ -193,6 +197,12 @@ export const api = {
     request<{ ok: boolean; subscribed: number }>("/api/marketdata/subscribe", {
       method: "POST",
       body: JSON.stringify({ instrument_ids: instrumentIds, mode }),
+    }),
+
+  unsubscribeInstruments: (instrumentIds: number[]) =>
+    request<{ ok: boolean; unsubscribed: number }>("/api/marketdata/unsubscribe", {
+      method: "POST",
+      body: JSON.stringify({ instrument_ids: instrumentIds }),
     }),
 
   getCachedTicks: () => request<{ ticks: Record<string, Tick> }>("/api/marketdata/ticks"),
@@ -386,4 +396,219 @@ export const api = {
       "/api/settings/test-alert",
       { method: "POST" }
     ),
+
+  // Options Analytics
+  getOptionUnderlyings: (q = "") =>
+    request<{ presets: OptionUnderlyingPreset[]; stocks: OptionUnderlyingPreset[] }>(
+      `/api/options/underlyings?q=${encodeURIComponent(q)}`
+    ),
+
+  getOptionsExpiries: (underlyingId: number, underlyingSymbol: string) =>
+    request<{ expiries: string[]; items: OptionExpiryMeta[]; source: string }>(
+      `/api/options/expiries?underlying_id=${underlyingId}&underlying_symbol=${encodeURIComponent(underlyingSymbol)}`
+    ),
+
+  getEnrichedOptionChain: (underlyingId: number, underlyingSymbol: string, expiry?: string) => {
+    const params = new URLSearchParams({
+      underlying_id: String(underlyingId),
+      underlying_symbol: underlyingSymbol,
+    });
+    if (expiry) params.set("expiry", expiry);
+    return request<OptionChain>(`/api/options/chain?${params.toString()}`);
+  },
+
+  getOptionStructure: (underlyingId: number, underlyingSymbol: string, expiry?: string) => {
+    const params = new URLSearchParams({
+      underlying_id: String(underlyingId),
+      underlying_symbol: underlyingSymbol,
+    });
+    if (expiry) params.set("expiry", expiry);
+    return request<OptionStructureResponse>(`/api/options/structure?${params.toString()}`);
+  },
+
+  getOptionsConfig: () =>
+    request<{ risk_free_rate: number; dividend_yield: number }>("/api/options/config"),
+
+  updateOptionsConfig: (body: { risk_free_rate?: number; dividend_yield?: number }) =>
+    request<{ risk_free_rate: number; dividend_yield: number }>("/api/options/config", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+
+  subscribeOptionWindow: (instrumentIds: number[], mode: "LTP" | "QUOTE" | "DEPTH" = "DEPTH") =>
+    request<{
+      ok: boolean;
+      subscribed: number;
+      total_subscribed: number;
+      ws_limit: number;
+      limit_reached: boolean;
+      error?: string;
+    }>("/api/options/subscribe-window", {
+      method: "POST",
+      body: JSON.stringify({ instrument_ids: instrumentIds, mode }),
+    }),
+
+  unsubscribeOptionWindow: () =>
+    request<{ ok: boolean; unsubscribed: number; total_subscribed: number }>(
+      "/api/options/unsubscribe",
+      { method: "POST" }
+    ),
+
+  calculatePayoff: (body: {
+    legs: {
+      txn_type: "B" | "S";
+      option_type: "CE" | "PE" | "FUT" | "EQ";
+      strike: number;
+      premium: number;
+      qty: number;
+      iv?: number;
+      expiry_date?: string;
+    }[];
+    spot: number;
+    days_offset?: number;
+    spot_range_pct?: number;
+  }) =>
+    request<PayoffResponse>("/api/options/payoff", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  quoteOptionBasketMargin: (
+    legs: {
+      exchange_segment: "NSE" | "NFO" | "BSE" | "BFO";
+      symbol: string;
+      txn_type: "B" | "S";
+      qty: number;
+      order_type?: string;
+      product?: string;
+      price?: number;
+      strike?: number;
+    }[]
+  ) =>
+    request<{ required_margin: number; available_margin: number; affordable: boolean; source: string }>(
+      "/api/options/basket/margin",
+      { method: "POST", body: JSON.stringify({ legs }) }
+    ),
+
+  placeOptionBasket: (body: {
+    legs: {
+      exchange_segment: "NSE" | "NFO" | "BSE" | "BFO";
+      symbol: string;
+      txn_type: "B" | "S";
+      qty: number;
+      order_type?: string;
+      product?: string;
+      price?: number;
+      reference_ltp?: number;
+      strike?: number;
+    }[];
+    confirm_live: boolean;
+  }) =>
+    request<{ ok: boolean; execution_mode: ExecutionMode; legs_placed: unknown[] }>(
+      "/api/options/basket/order",
+      { method: "POST", body: JSON.stringify(body) }
+    ),
+
+  getOptionCandlesBundle: (params: {
+    spotId?: number;
+    ceId?: number;
+    peId?: number;
+    timeframe: Timeframe;
+    days?: number;
+  }) => {
+    const q = new URLSearchParams({
+      spot_id: String(params.spotId ?? 0),
+      ce_id: String(params.ceId ?? 0),
+      pe_id: String(params.peId ?? 0),
+      timeframe: params.timeframe,
+      days: String(params.days ?? 3),
+    });
+    return request<{
+      timeframe: Timeframe;
+      spot_candles: Candle[];
+      ce_candles: Candle[];
+      pe_candles: Candle[];
+      combined_candles: Candle[];
+    }>(`/api/options/candles-bundle?${q.toString()}`);
+  },
+
+  // Multi-Chart Workspace
+  getChartPresets: () =>
+    request<{ presets: Record<string, unknown>[] }>("/api/charts/presets"),
+
+  getChartMarketBar: () =>
+    request<{
+      items: { label: string; instrument_id: number; segment: string; tick: Tick | null }[];
+    }>("/api/charts/market-bar"),
+
+  syncChartSubscriptions: (instrumentIds: number[]) =>
+    request<{
+      ok: boolean;
+      unique_chart_subscribed: number;
+      deduplicated_requested: number;
+      total_subscribed: number;
+      ws_limit: number;
+      limit_reached: boolean;
+      error?: string;
+    }>("/api/charts/subscribe-sync", {
+      method: "POST",
+      body: JSON.stringify({ instrument_ids: instrumentIds }),
+    }),
+
+  unsubscribeAllCharts: () =>
+    request<{ ok: boolean; unsubscribed: number }>("/api/charts/unsubscribe", { method: "POST" }),
+
+  listChartLayouts: () =>
+    request<{ layouts: Record<string, unknown>[] }>("/api/charts/layouts"),
+
+  saveChartLayout: (body: {
+    name: string;
+    layout_type: string;
+    panels: unknown[];
+    sync: Record<string, unknown>;
+    split_ratios: Record<string, unknown>;
+    set_active?: boolean;
+  }) =>
+    request<{ layout: Record<string, unknown> }>("/api/charts/layouts", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  deleteChartLayout: (id: number) =>
+    request<{ ok: boolean }>(`/api/charts/layouts/${id}`, { method: "DELETE" }),
+
+  getChartDrawings: (symbol: string) =>
+    request<{ symbol: string; drawings: unknown[] }>(
+      `/api/charts/drawings/${encodeURIComponent(symbol)}`
+    ),
+
+  saveChartDrawings: (symbol: string, instrumentId: number, drawings: unknown[]) =>
+    request<{ symbol: string; drawings: unknown[] }>(
+      `/api/charts/drawings/${encodeURIComponent(symbol)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ instrument_id: instrumentId, drawings }),
+      }
+    ),
+
+  listChartAlerts: (symbol?: string) =>
+    request<{ alerts: Record<string, unknown>[] }>(
+      symbol ? `/api/charts/alerts?symbol=${encodeURIComponent(symbol)}` : "/api/charts/alerts"
+    ),
+
+  createChartAlert: (body: {
+    instrument_id: number;
+    symbol: string;
+    exchange_segment: string;
+    target_price: number;
+    condition: "ABOVE" | "BELOW";
+    note?: string;
+  }) =>
+    request<{ alert: Record<string, unknown> }>("/api/charts/alerts", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  deleteChartAlert: (id: number) =>
+    request<{ ok: boolean }>(`/api/charts/alerts/${id}`, { method: "DELETE" }),
 };

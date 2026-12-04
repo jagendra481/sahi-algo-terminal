@@ -73,6 +73,8 @@ class _OpenLegState:
     entered_at_ms: int
     peak_price: float
     trough_price: float
+    leg_group: str | None = None
+    last_price: float = 0.0
 
 
 @dataclass
@@ -86,6 +88,7 @@ class _RunningStrategyState:
     compiled: BaseStrategy | None = None
     open_legs: dict[str, _OpenLegState] = field(default_factory=dict)
     last_bar_ts: dict[str, int] = field(default_factory=dict)
+    group_peak_pnl: dict[str, float] = field(default_factory=dict)
     realised_pnl: float = 0.0
 
 
@@ -97,10 +100,12 @@ class StrategyRunner:
         candle_service: CandleService,
         order_manager: OrderManager,
         bus: EventBus,
+        options_service: Any = None,
     ) -> None:
         self._candles = candle_service
         self._om = order_manager
         self._bus = bus
+        self._options = options_service
         self._active: dict[int, _RunningStrategyState] = {}
         self._eval_lock = asyncio.Lock()
         self._risk_checker: Any = None  # attached in Phase 4
@@ -208,17 +213,25 @@ class StrategyRunner:
         tf: Timeframe = st.strategy.timeframe  # type: ignore[assignment]
         candles_by_sym: dict[str, pd.DataFrame] = {}
         seg_by_sym: dict[str, str] = {}
+        ltp_by_sym: dict[str, float] = {}
         for item in st.symbols:
             sym = item["symbol"]
             iid = int(item["instrument_id"])
             seg_by_sym[sym] = item.get("exchange_segment", "NSE")
             bars = self._candles.get_cached_candles(iid, tf)
+            if bars:
+                ltp_by_sym[sym] = bars[-1].close
             candles_by_sym[sym] = (
                 pd.DataFrame([b.model_dump() for b in bars])
                 if bars
                 else pd.DataFrame(columns=["timestamp", "open", "high", "low", "close", "volume", "open_interest"])
             )
         pos_by_sym = {k: v.qty for k, v in st.open_legs.items()}
+        groups_by_sym = {k: v.leg_group for k, v in st.open_legs.items()}
+        option_chains: dict[str, dict[str, Any]] = {}
+        if self._options is not None:
+            for (u_sym, exp), cached in getattr(self._options, "_last_chain_cache", {}).items():
+                option_chains[f"{u_sym}:{exp}"] = cached
         return StrategyContext(
             strategy_id=st.strategy.id,
             strategy_name=st.strategy.name,
@@ -226,6 +239,9 @@ class StrategyRunner:
             candles_by_symbol=candles_by_sym,
             positions_by_symbol=pos_by_sym,
             segment_by_symbol=seg_by_sym,
+            option_chains=option_chains,
+            ltp_by_symbol=ltp_by_sym,
+            leg_groups_by_symbol=groups_by_sym,
         )
 
     async def on_tick(self, tick: TickDTO) -> None:
@@ -256,7 +272,11 @@ class StrategyRunner:
                         ctx = self._build_ctx(st)
                         try:
                             run_hook_with_timeout(st.compiled.on_tick, ctx, sym, tick, timeout_s=0.5)
-                            for sig in ctx.signals:
+                            ordered_sigs = sorted(
+                                ctx.signals,
+                                key=lambda s: (0 if s.is_exit else 1, 0 if s.txn_type == "B" else 1),
+                            )
+                            for sig in ordered_sigs:
                                 await self._execute_signal(st, sig, ref_price=tick.last_trade_price)
                         except Exception as exc:
                             self._bus.emit_log("ERROR", "STRATEGY", f"Strategy #{st.strategy.id} on_tick error: {exc}")
@@ -274,7 +294,11 @@ class StrategyRunner:
                 run_hook_with_timeout(st.compiled.on_candle, ctx, symbol, candle, timeout_s=1.0)
                 for log_line in ctx.logs:
                     self._bus.emit_log("INFO", f"STRAT-{st.strategy.id}", log_line)
-                for sig in ctx.signals:
+                ordered_sigs = sorted(
+                    ctx.signals,
+                    key=lambda s: (0 if s.is_exit else 1, 0 if s.txn_type == "B" else 1),
+                )
+                for sig in ordered_sigs:
                     await self._execute_signal(st, sig, ref_price=candle.close)
             except Exception as exc:
                 self._bus.emit_log("ERROR", "STRATEGY", f"Strategy #{st.strategy.id} on_candle error: {exc}")
@@ -314,14 +338,56 @@ class StrategyRunner:
         leg = st.open_legs.get(symbol)
         if leg is None or leg.qty == 0:
             return
+        leg.last_price = ltp
         leg.peak_price = max(leg.peak_price, ltp)
         leg.trough_price = min(leg.trough_price, ltp)
         cfg = st.exit_config or {}
         reason: str | None = None
 
+        # Combined multi-leg SL / Target / Trailing SL across leg_group
+        if leg.leg_group:
+            group_legs = [g for g in st.open_legs.values() if g.leg_group == leg.leg_group and g.qty != 0]
+            group_pnl = sum(
+                (g.last_price - g.entry_price) * g.qty
+                for g in group_legs
+                if g.last_price > 0
+            )
+            prev_peak = st.group_peak_pnl.get(leg.leg_group, group_pnl)
+            st.group_peak_pnl[leg.leg_group] = max(prev_peak, group_pnl)
+            group_reason: str | None = None
+            if cfg.get("combined_sl_inr") and group_pnl <= -abs(float(cfg["combined_sl_inr"])):
+                group_reason = f"combined_sl_{cfg['combined_sl_inr']}inr"
+            elif cfg.get("combined_target_inr") and group_pnl >= abs(float(cfg["combined_target_inr"])):
+                group_reason = f"combined_target_{cfg['combined_target_inr']}inr"
+            elif cfg.get("combined_trailing_sl_inr"):
+                drawdown = st.group_peak_pnl[leg.leg_group] - group_pnl
+                if drawdown >= abs(float(cfg["combined_trailing_sl_inr"])):
+                    group_reason = f"combined_tsl_{cfg['combined_trailing_sl_inr']}inr"
+            if group_reason:
+                for gl in list(group_legs):
+                    g_sig = StrategySignalEvent(
+                        symbol=gl.symbol,
+                        exchange_segment=gl.exchange_segment,  # type: ignore[arg-type]
+                        txn_type="S" if gl.qty > 0 else "B",
+                        qty=abs(gl.qty),
+                        order_type="MKT",
+                        product=gl.product,  # type: ignore[arg-type]
+                        reason=group_reason,
+                        is_exit=True,
+                        leg_group=leg.leg_group,
+                    )
+                    await self._execute_signal(st, g_sig, ref_price=gl.last_price or gl.entry_price)
+                st.group_peak_pnl.pop(leg.leg_group, None)
+                return
+
+        # Expiry-day exit rule (e.g. "15:00" on contract expiry day)
+        exp_sqoff = cfg.get("expiry_squareoff_ist")
+        if exp_sqoff and cfg.get("is_expiry_day") and now_ist.strftime("%H:%M") >= str(exp_sqoff):
+            reason = f"expiry_day_squareoff_{exp_sqoff}"
+
         # EOD square-off
         eod = cfg.get("eod_squareoff")
-        if eod and now_ist.strftime("%H:%M") >= str(eod):
+        if not reason and eod and now_ist.strftime("%H:%M") >= str(eod):
             reason = f"eod_squareoff_{eod}"
 
         # Time-based exit (minutes)
@@ -422,6 +488,8 @@ class StrategyRunner:
                 entered_at_ms=int(time.time() * 1000),
                 peak_price=ref_price or sig.price,
                 trough_price=ref_price or sig.price,
+                leg_group=sig.leg_group,
+                last_price=ref_price or sig.price,
             )
         else:
             new_qty = existing.qty + signed

@@ -10,6 +10,7 @@ import { TopBar } from "./components/TopBar";
 import { useWebSocketRelay } from "./hooks/useWebSocketRelay";
 import { BacktestPage } from "./pages/BacktestPage";
 import { DashboardPage } from "./pages/DashboardPage";
+import { MultiChartPage } from "./pages/MultiChartPage";
 import { OptionChainPage } from "./pages/OptionChainPage";
 import { RiskPage } from "./pages/RiskPage";
 import { LogsAndReportsPage, SettingsPage } from "./pages/SettingsPage";
@@ -76,10 +77,13 @@ export function App() {
         return <OrdersAndHoldingsPanel />;
       case "positions":
         return <PositionsTable />;
-      case "charts":
-        return <ChartPanel />;
+      case "options":
       case "option-chain":
         return <OptionChainPage />;
+      case "multi-chart":
+        return <MultiChartPage />;
+      case "charts":
+        return <ChartPanel />;
       case "risk":
         return <RiskPage />;
       case "logs":

@@ -53,6 +53,7 @@ interface TerminalState {
   setActiveSymbol: (sym: ActiveSymbol) => void;
   openOrderTicket: (draft: OrderTicketDraft | null) => void;
   upsertTick: (tick: Tick) => void;
+  upsertTicksBatch: (ticksList: Tick[]) => void;
   upsertOrder: (order: Order) => void;
   setLiveCandle: (payload: { instrument_id: number; timeframe: Timeframe; candle: Candle }) => void;
   pushLog: (log: LogEvent) => void;
@@ -131,6 +132,31 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       return {
         prevPrices: { ...state.prevPrices, [tick.instrument_id]: oldPrice },
         ticks: { ...state.ticks, [tick.instrument_id]: tick },
+        positions: updatedPositions,
+      };
+    }),
+
+  upsertTicksBatch: (ticksList) =>
+    set((state) => {
+      if (ticksList.length === 0) return state;
+      const nextPrev = { ...state.prevPrices };
+      const nextTicks = { ...state.ticks };
+      for (const tick of ticksList) {
+        const oldPrice = nextTicks[tick.instrument_id]?.last_trade_price ?? tick.last_trade_price;
+        nextPrev[tick.instrument_id] = oldPrice;
+        nextTicks[tick.instrument_id] = tick;
+      }
+      const updatedPositions = state.positions.map((pos) => {
+        const latest = nextTicks[pos.instrument_id];
+        if (!latest) return pos;
+        const ltp = latest.last_trade_price;
+        const unrealised =
+          pos.net_qty !== 0 ? Number((pos.net_qty * (ltp - pos.net_avg_price)).toFixed(2)) : 0;
+        return { ...pos, ltp, unrealised_pnl: unrealised };
+      });
+      return {
+        prevPrices: nextPrev,
+        ticks: nextTicks,
         positions: updatedPositions,
       };
     }),

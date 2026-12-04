@@ -85,6 +85,18 @@ async def _resolve_strategy_and_candles(
             body.instrument_id, body.timeframe, days=body.days
         )
         candles = [c.model_dump() for c in fetched]
+        if len(candles) < 5 and body.exchange_segment in ("NFO", "BFO"):
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "HISTORICAL_OPTION_DATA_UNAVAILABLE",
+                    "message": (
+                        f"Sahi API returned {len(candles)} historical candles for {body.symbol} ({body.exchange_segment}). "
+                        "Sahi's scrip master and /v1/marketdata/candles only provide data for currently active contracts "
+                        "(expired historical option archives are not served by Sahi API)."
+                    ),
+                },
+            )
     return cfg, candles
 
 

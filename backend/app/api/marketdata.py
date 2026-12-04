@@ -101,6 +101,20 @@ async def subscribe_instruments(
         ) from exc
 
 
+class UnsubscribeRequest(BaseModel):
+    instrument_ids: list[int]
+
+
+@router.post("/unsubscribe")
+async def unsubscribe_instruments(
+    body: UnsubscribeRequest,
+    container: AppContainer = Depends(get_container),
+) -> dict[str, object]:
+    """Unsubscribe instruments from the shared SahiFeed stream."""
+    await container.marketdata_service.unsubscribe(body.instrument_ids)
+    return {"ok": True, "unsubscribed": len(body.instrument_ids)}
+
+
 @router.get("/ticks")
 async def get_cached_ticks(container: AppContainer = Depends(get_container)) -> dict[str, object]:
     """Return latest cached tick snapshots in rupees."""

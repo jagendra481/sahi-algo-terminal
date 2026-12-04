@@ -16,6 +16,8 @@ from app.services.candle_service import CandleService
 from app.services.event_bus import EventBus
 from app.services.instrument_service import InstrumentService
 from app.services.marketdata_service import MarketDataService
+from app.services.multichart_service import MultiChartService
+from app.services.options_service import OptionsService
 from app.services.order_manager import OrderManager
 from app.services.portfolio_service import PortfolioService
 from app.services.reconciliation_service import ReconciliationService
@@ -36,6 +38,8 @@ class AppContainer:
     candle_service: CandleService
     order_manager: OrderManager
     portfolio_service: PortfolioService
+    options_service: OptionsService
+    multichart_service: MultiChartService
     strategy_runner: StrategyRunner
     risk_engine: RiskEngine
     alert_service: AlertService

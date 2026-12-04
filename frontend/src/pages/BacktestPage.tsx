@@ -28,6 +28,7 @@ export function BacktestPage() {
     results: Record<string, unknown>[];
     overfitting_warnings: string[];
   } | null>(null);
+  const [limitationBanner, setLimitationBanner] = useState<string | null>(null);
 
   useEffect(() => {
     api
@@ -42,6 +43,7 @@ export function BacktestPage() {
   const handleRun = async () => {
     setRunning(true);
     setOptResult(null);
+    setLimitationBanner(null);
     try {
       const res = await api.runBacktest({
         strategy_id: strategyId || undefined,
@@ -56,6 +58,9 @@ export function BacktestPage() {
       setResult(res);
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : "Backtest failed";
+      if (err instanceof ApiError && err.code === "HISTORICAL_OPTION_DATA_UNAVAILABLE") {
+        setLimitationBanner(msg);
+      }
       addToast({ type: "error", title: "Backtest Error", message: msg });
     } finally {
       setRunning(false);
@@ -210,6 +215,16 @@ export function BacktestPage() {
           Optimize Grid
         </button>
       </div>
+
+      {(limitationBanner || activeSymbol.exchange_segment === "NFO" || activeSymbol.exchange_segment === "BFO") && (
+        <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            {limitationBanner ||
+              "Note on Option Backtesting: Sahi API serves candles only for active (unexpired) contracts currently listed in the daily scrip master. Expired historical option chains/candles are not provided by Sahi API."}
+          </span>
+        </div>
+      )}
 
       {optResult && (
         <div className="space-y-2 rounded-md border border-slate-200 bg-white p-3 dark:border-[#1E222D] dark:bg-[#131722]">

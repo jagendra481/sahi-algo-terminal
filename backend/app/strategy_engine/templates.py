@@ -473,6 +473,73 @@ STRATEGY_TEMPLATES: list[dict[str, Any]] = [
             ctx.sell(s_ce, qty, exchange_segment="NFO", product="M", reason="bcs_short_ce", leg_group="bcs")
 ''',
     },
+    {
+        "id": "options_dynamic_straddle",
+        "name": "Options: Dynamic ATM Short Straddle (Combined SL)",
+        "category": "Options Auto-Strike",
+        "kind": "PYTHON",
+        "timeframe": "5m",
+        "direction": "SHORT",
+        "description": "Auto-selects ATM CE & PE via get_atm_strike(), monitors straddle premium & IV, with combined SL/target.",
+        "params": {"underlying_symbol": "NIFTY", "qty": 75, "min_straddle_premium": 120.0},
+        "sizing": {"mode": "fixed_qty", "qty": 75},
+        "exit_config": {
+            "combined_sl_inr": 3500,
+            "combined_target_inr": 6000,
+            "combined_trailing_sl_inr": 1500,
+            "eod_squareoff": "15:15",
+            "expiry_squareoff_ist": "15:00",
+        },
+        "rules": {},
+        "python_code": '''class DynamicAtmShortStraddle(BaseStrategy):
+    def on_candle(self, ctx, symbol, candle):
+        u = str(ctx.params.get("underlying_symbol", "NIFTY"))
+        qty = int(ctx.params.get("qty", 75))
+        atm = ctx.get_atm_strike(u)
+        if not atm:
+            return
+        prem = ctx.get_straddle_premium(atm, u)
+        if prem < float(ctx.params.get("min_straddle_premium", 0)):
+            return
+        ce_leg = ctx.select_strike(mode="ATM", option_type="CE", underlying_symbol=u)
+        pe_leg = ctx.select_strike(mode="ATM", option_type="PE", underlying_symbol=u)
+        if ce_leg and pe_leg:
+            ce_sym = ce_leg["symbol"]
+            pe_sym = pe_leg["symbol"]
+            if ctx.position(ce_sym) == 0 and ctx.position(pe_sym) == 0:
+                ctx.sell(ce_sym, qty, exchange_segment=ce_leg["exchange_segment"], product="M", reason=f"atm_straddle_ce_{atm}", leg_group="atm_straddle")
+                ctx.sell(pe_sym, qty, exchange_segment=pe_leg["exchange_segment"], product="M", reason=f"atm_straddle_pe_{atm}", leg_group="atm_straddle")
+''',
+    },
+    {
+        "id": "options_delta_strangle",
+        "name": "Options: 20-Delta Short Strangle",
+        "category": "Options Auto-Strike",
+        "kind": "PYTHON",
+        "timeframe": "5m",
+        "direction": "SHORT",
+        "description": "Selects ~0.20 delta OTM Call & Put dynamically using get_strike_by_delta() with hedged wings optional.",
+        "params": {"underlying_symbol": "NIFTY", "target_delta": 0.20, "qty": 75},
+        "sizing": {"mode": "fixed_qty", "qty": 75},
+        "exit_config": {
+            "combined_sl_inr": 3000,
+            "combined_target_inr": 5000,
+            "eod_squareoff": "15:15",
+        },
+        "rules": {},
+        "python_code": '''class DeltaStrangleStrategy(BaseStrategy):
+    def on_candle(self, ctx, symbol, candle):
+        u = str(ctx.params.get("underlying_symbol", "NIFTY"))
+        td = float(ctx.params.get("target_delta", 0.20))
+        qty = int(ctx.params.get("qty", 75))
+        ce_leg = ctx.get_strike_by_delta("CE", td, u)
+        pe_leg = ctx.get_strike_by_delta("PE", -td, u)
+        if ce_leg and pe_leg:
+            if ctx.position(ce_leg["symbol"]) == 0 and ctx.position(pe_leg["symbol"]) == 0:
+                ctx.sell(ce_leg["symbol"], qty, exchange_segment=ce_leg["exchange_segment"], product="M", reason="delta_strangle_ce", leg_group="delta_strangle")
+                ctx.sell(pe_leg["symbol"], qty, exchange_segment=pe_leg["exchange_segment"], product="M", reason="delta_strangle_pe", leg_group="delta_strangle")
+''',
+    },
 ]
 
 

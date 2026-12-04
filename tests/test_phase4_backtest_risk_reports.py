@@ -171,6 +171,7 @@ def test_phase4_api_routes_kill_switch_and_exports(tmp_path, monkeypatch) -> Non
     config.get_settings.cache_clear()
     app = create_app()
     with TestClient(app) as client:
+        client.put("/api/risk/limits", json={"block_on_stale_feed": False})
         # Place a paper order so position & export have data
         p_res = client.post(
             "/api/orders",

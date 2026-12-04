@@ -7,7 +7,9 @@ export type NavTab =
   | "backtest"
   | "orders"
   | "positions"
+  | "options"
   | "option-chain"
+  | "multi-chart"
   | "charts"
   | "risk"
   | "logs"
@@ -153,11 +155,14 @@ export interface DepthLevel {
 export interface Tick {
   instrument_id: number;
   last_trade_price: number;
+  last_trade_time?: number | null;
   prev_close_price: number;
   volume_today: number;
   open_price: number;
   high_price: number;
   low_price: number;
+  open_interest?: number | null;
+  prev_open_interest?: number | null;
   total_buy_qty?: number;
   total_sell_qty?: number;
   best_buys?: DepthLevel[];
@@ -192,17 +197,27 @@ export interface OptionGreeks {
 
 export interface OptionLeg {
   instrument_id: number;
+  symbol?: string;
+  exchange_segment?: "NFO" | "BFO";
+  lot_size?: number;
   last_trade_price: number;
+  last_trade_time?: number | null;
   volume_today: number;
   open_interest: number | null;
   prev_open_interest: number | null;
   prev_close_price: number;
+  price_change?: number;
+  price_change_pct?: number;
+  oi_change?: number;
+  oi_change_pct?: number;
+  buildup?: string;
   top_bid_price: number | null;
   top_bid_qty: number | null;
   top_ask_price: number | null;
   top_ask_qty: number | null;
   implied_volatility: number | null;
   greeks: OptionGreeks | null;
+  greeks_source?: "sahi" | "black_scholes" | "unavailable";
 }
 
 export interface OptionStrikeRow {
@@ -211,11 +226,117 @@ export interface OptionStrikeRow {
   pe: OptionLeg | null;
 }
 
+export interface OptionUnderlyingPreset {
+  underlying_symbol: string;
+  label: string;
+  instrument_id: number;
+  segment: string;
+  opt_segment: "NFO" | "BFO";
+  lot_size: number;
+  is_index: boolean;
+}
+
+export interface OptionExpiryMeta {
+  expiry: string;
+  dte: number;
+  is_monthly: boolean;
+  kind: "WEEKLY" | "MONTHLY";
+}
+
 export interface OptionChain {
   underlying_id: number;
+  underlying_symbol?: string;
   expiry: string;
+  dte?: number;
   last_price: number | null;
+  futures?: {
+    instrument_id: number;
+    symbol: string;
+    segment: string;
+    expiry: string;
+    last_price?: number | null;
+  } | null;
+  atm_strike?: number | null;
+  pcr_oi?: number;
+  pcr_oi_change?: number;
+  total_ce_oi?: number;
+  total_pe_oi?: number;
+  total_ce_oi_change?: number;
+  total_pe_oi_change?: number;
+  max_pain?: number | null;
+  atm_iv?: number | null;
   strikes: OptionStrikeRow[];
+  market?: MarketPhase;
+  feed?: FeedHealth;
+  source?: string;
+  api_warning?: string | null;
+  ws_subscribed_count?: number;
+  ws_limit?: number;
+  options_subscribed_count?: number;
+  last_updated_at?: string;
+  last_known_data_at?: string;
+  risk_free_rate?: number;
+  dividend_yield?: number;
+}
+
+export interface OptionStructureResponse {
+  underlying_symbol: string;
+  expiry: string;
+  spot: number | null;
+  atm_strike: number;
+  max_pain: number | null;
+  pcr_oi: number;
+  by_strike: {
+    strike: number;
+    ce_oi: number;
+    pe_oi: number;
+    ce_oi_change: number;
+    pe_oi_change: number;
+    ce_iv: number | null;
+    pe_iv: number | null;
+    ce_ltp: number;
+    pe_ltp: number;
+    ce_buildup: string;
+    pe_buildup: string;
+  }[];
+  buildup_counts: Record<string, number>;
+  intraday_series: {
+    timestamp: number;
+    time_label: string;
+    spot: number;
+    pcr_oi: number;
+    total_ce_oi: number;
+    total_pe_oi: number;
+    atm_iv: number | null;
+  }[];
+}
+
+export interface PayoffLegDraft {
+  id: string;
+  txn_type: "B" | "S";
+  option_type: "CE" | "PE" | "FUT" | "EQ";
+  strike: number;
+  expiry_date: string;
+  qty: number; // total quantity (lots * lot_size)
+  lots: number;
+  lot_size: number;
+  premium: number;
+  iv: number;
+  symbol: string;
+  exchange_segment: "NFO" | "BFO" | "NSE" | "BSE";
+  instrument_id?: number;
+}
+
+export interface PayoffResponse {
+  grid: { spot: number; expiry_pnl: number; t0_pnl: number }[];
+  breakevens: number[];
+  max_profit: number | null;
+  max_loss: number | null;
+  net_premium: number;
+  total_greeks: { delta: number; gamma: number; theta: number; vega: number };
+  risk_free_rate: number;
+  dividend_yield: number;
+  days_offset: number;
 }
 
 export interface MarginQuote {

@@ -15,7 +15,9 @@ from app.api import (
     account,
     auth,
     backtest,
+    charts as charts_api,
     marketdata,
+    options as options_api,
     orders,
     portfolio,
     reports,
@@ -38,6 +40,8 @@ from app.services.candle_service import CandleService
 from app.services.event_bus import EventBus
 from app.services.instrument_service import InstrumentService
 from app.services.marketdata_service import MarketDataService
+from app.services.multichart_service import MultiChartService
+from app.services.options_service import OptionsService
 from app.services.order_manager import OrderManager
 from app.services.portfolio_service import PortfolioService
 from app.services.reconciliation_service import ReconciliationService
@@ -87,9 +91,13 @@ async def lifespan(app: FastAPI):
     portfolio_service = PortfolioService(
         broker, paper_broker, auth_service, marketdata_service, instrument_service, event_bus
     )
-    strategy_runner = StrategyRunner(candle_service, order_manager, event_bus)
+    options_service = OptionsService(
+        broker, auth_service, marketdata_service, order_manager, event_bus
+    )
+    strategy_runner = StrategyRunner(candle_service, order_manager, event_bus, options_service=options_service)
     risk_engine = RiskEngine(settings, auth_service, marketdata_service, event_bus)
     alert_service = AlertService(settings, event_bus)
+    multichart_service = MultiChartService(marketdata_service, alert_service, event_bus)
     report_service = ReportService()
     reconciliation_service = ReconciliationService(
         auth_service, portfolio_service, strategy_runner, alert_service, event_bus
@@ -104,9 +112,10 @@ async def lifespan(app: FastAPI):
         strategy_stopper=strategy_runner.stop_all_strategies,
     )
 
-    # Wire live ticks to CandleService, PaperBroker & StrategyRunner
+    # Wire live ticks to CandleService, PaperBroker, MultiChart alerts & StrategyRunner
     marketdata_service.register_tick_listener(candle_service.on_tick)
     marketdata_service.register_tick_listener(paper_broker.on_tick)
+    marketdata_service.register_tick_listener(multichart_service.on_tick)
     marketdata_service.register_tick_listener(
         lambda tick: asyncio.create_task(strategy_runner.on_tick(tick))
     )
@@ -123,6 +132,8 @@ async def lifespan(app: FastAPI):
         candle_service=candle_service,
         order_manager=order_manager,
         portfolio_service=portfolio_service,
+        options_service=options_service,
+        multichart_service=multichart_service,
         strategy_runner=strategy_runner,
         risk_engine=risk_engine,
         alert_service=alert_service,
@@ -131,6 +142,7 @@ async def lifespan(app: FastAPI):
     )
     app.state.container = container
 
+    await multichart_service.refresh_alert_cache()
     count = await instrument_service.initialize_count()
     scrip_task: asyncio.Task[None] | None = None
     if count == 0 and settings.auto_download_scrip_master:
@@ -217,6 +229,8 @@ def create_app() -> FastAPI:
     app.include_router(portfolio.router)
     app.include_router(orders.router)
     app.include_router(marketdata.router)
+    app.include_router(charts_api.router)
+    app.include_router(options_api.router)
     app.include_router(strategies.router)
     app.include_router(backtest.router)
     app.include_router(risk.router)

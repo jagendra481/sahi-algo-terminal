@@ -302,6 +302,9 @@ def test_phase2_fastapi_routes(tmp_path, monkeypatch) -> None:
         assert m_res.status_code == 200
         assert m_res.json()["required_margin"] == 2500.0
 
+        # Disable stale-feed block for offline paper route testing during market hours
+        client.put("/api/risk/limits", json={"block_on_stale_feed": False})
+
         # Place resting paper limit order, modify, and cancel
         p_res = client.post(
             "/api/orders",

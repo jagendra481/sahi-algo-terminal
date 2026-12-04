@@ -250,3 +250,46 @@ class JournalEntry(Base):
     tags: Mapped[str] = mapped_column(String(200), default="")
     notes: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class ChartLayout(Base):
+    """Saved Multi-Chart workspace layout (grid geometry, panels, indicators, sync state)."""
+
+    __tablename__ = "chart_layouts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True, index=True)
+    layout_type: Mapped[str] = mapped_column(String(24), default="2x2")
+    panels_json: Mapped[str] = mapped_column(Text, default="[]")
+    sync_json: Mapped[str] = mapped_column(Text, default="{}")
+    split_ratios_json: Mapped[str] = mapped_column(Text, default="{}")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+class ChartDrawing(Base):
+    """Persisted chart drawings keyed per symbol."""
+
+    __tablename__ = "chart_drawings"
+
+    symbol: Mapped[str] = mapped_column(String(64), primary_key=True)
+    instrument_id: Mapped[int] = mapped_column(Integer, default=0)
+    drawings_json: Mapped[str] = mapped_column(Text, default="[]")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+class ChartAlert(Base):
+    """Chart-level price alert triggered on live ticks."""
+
+    __tablename__ = "chart_alerts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    instrument_id: Mapped[int] = mapped_column(Integer, index=True)
+    symbol: Mapped[str] = mapped_column(String(64), index=True)
+    exchange_segment: Mapped[str] = mapped_column(String(16), default="NSE")
+    target_price: Mapped[float] = mapped_column(Float)
+    condition: Mapped[str] = mapped_column(String(12), default="ABOVE")  # ABOVE | BELOW
+    note: Mapped[str] = mapped_column(String(200), default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
