@@ -25,7 +25,14 @@ export function ToastContainer() {
           >
             <div className="mt-0.5 shrink-0">{icon}</div>
             <div className="flex-1">
-              <div className="font-semibold">{t.title}</div>
+              <div className="flex items-center gap-1.5 font-semibold">
+                <span>{t.title}</span>
+                {(t.count ?? 1) > 1 && (
+                  <span className="rounded bg-red-500/20 px-1.5 py-0.2 font-mono text-[10px] font-bold text-red-600 dark:text-red-400">
+                    ×{t.count}
+                  </span>
+                )}
+              </div>
               {t.message && (
                 <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                   {t.message}

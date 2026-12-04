@@ -33,6 +33,31 @@ from app.services.marketdata_service import MarketDataService
 logger = logging.getLogger(__name__)
 
 
+def lots_to_quantity(lots: int, lot_size: int) -> int:
+    """Convert a positive lot count to total contract quantity."""
+    if lots < 1 or int(lots) != lots:
+        raise BrokerValidationError("Lots must be a positive integer (>= 1).")
+    size = max(1, int(lot_size))
+    return int(lots) * size
+
+
+def validate_order_quantity(
+    qty: int,
+    lot_size: int,
+    *,
+    is_fno: bool = False,
+    symbol: str = "",
+) -> tuple[bool, str | None]:
+    """Validate integer order quantity against lot size rules."""
+    if qty < 1 or int(qty) != qty:
+        return False, "Quantity must be a positive whole number."
+    size = max(1, int(lot_size))
+    if (is_fno or size > 1) and size > 1 and qty % size != 0:
+        label = f" for {symbol}" if symbol else ""
+        return False, f"Quantity ({qty}) must be a multiple of lot_size ({size}){label}."
+    return True, None
+
+
 def slice_quantity(qty: int, freeze_quantity: int) -> list[int]:
     """Split an order quantity into freeze-quantity compliant chunks."""
     if qty <= 0:
@@ -157,10 +182,14 @@ class OrderManager:
             iid, freeze_qty, lot_size = await self._resolve_instrument_meta(
                 req.exchange_segment, req.symbol
             )
-            if lot_size > 1 and req.qty % lot_size != 0:
-                raise BrokerValidationError(
-                    f"qty ({req.qty}) must be a multiple of lot_size ({lot_size}) for {req.symbol}."
-                )
+            ok_qty, qty_err = validate_order_quantity(
+                req.qty,
+                lot_size,
+                is_fno=req.exchange_segment in ("NFO", "BFO"),
+                symbol=req.symbol,
+            )
+            if not ok_qty:
+                raise BrokerValidationError(qty_err or f"Invalid quantity {req.qty} for {req.symbol}.")
 
             tick = self._md.get_latest_tick(iid)
             ltp = tick.last_trade_price if tick and tick.last_trade_price > 0 else reference_ltp

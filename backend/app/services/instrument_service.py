@@ -325,17 +325,32 @@ class InstrumentService:
 
     @property
     def status(self) -> dict[str, object]:
+        age_hours: float | None = None
+        is_stale = False
+        if self._last_refresh_at is not None:
+            dt = self._last_refresh_at
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            age_hours = round((datetime.now(timezone.utc) - dt).total_seconds() / 3600.0, 2)
+            is_stale = age_hours > 24.0
+        elif self._count > 0:
+            is_stale = True
         return {
             "count": self._count,
             "last_refresh_at": self._last_refresh_at.isoformat() if self._last_refresh_at else None,
+            "age_hours": age_hours,
+            "is_stale": is_stale,
             "source_url": self._url,
         }
 
     async def initialize_count(self) -> int:
         factory = get_session_factory()
         async with factory() as session:
-            res = await session.execute(select(func.count()).select_from(Instrument))
-            self._count = int(res.scalar_one() or 0)
+            res = await session.execute(select(func.count(), func.max(Instrument.updated_at)).select_from(Instrument))
+            row = res.first()
+            self._count = int((row[0] if row else 0) or 0)
+            if row and row[1] is not None:
+                self._last_refresh_at = row[1]
             if self._count > 0:
                 await self._ensure_index(session)
             return self._count

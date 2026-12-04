@@ -95,7 +95,12 @@ export const api = {
     request<{
       session: SessionStatus;
       feed: FeedHealth;
-      instruments: { count: number; last_refresh_at: string | null };
+      instruments: {
+        count: number;
+        last_refresh_at: string | null;
+        age_hours?: number | null;
+        is_stale?: boolean;
+      };
     }>("/api/auth/status"),
 
   login: (body: {

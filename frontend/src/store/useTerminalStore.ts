@@ -31,6 +31,8 @@ interface TerminalState {
   session: SessionStatus | null;
   feed: FeedHealth;
   instrumentCount: number;
+  instrumentLastRefreshAt: string | null;
+  instrumentStale: boolean;
   summary: DashboardSummary;
   positions: Position[];
   holdings: Holding[];
@@ -86,6 +88,8 @@ const DEFAULT_SUMMARY: DashboardSummary = {
   active_strategies_count: 0,
 };
 
+const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
 export const useTerminalStore = create<TerminalState>((set, get) => ({
   theme: "dark",
   activeTab: "dashboard",
@@ -93,6 +97,8 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   session: null,
   feed: DEFAULT_FEED,
   instrumentCount: 0,
+  instrumentLastRefreshAt: null,
+  instrumentStale: false,
   summary: DEFAULT_SUMMARY,
   positions: [],
   holdings: [],
@@ -184,15 +190,41 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   clearLogs: () => set({ logs: [] }),
 
   addToast: (toast) => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    set((state) => ({ toasts: [...state.toasts, { ...toast, id }] }));
-    setTimeout(() => {
-      get().dismissToast(id);
-    }, 5000);
+    const existing = get().toasts.find(
+      (t) =>
+        t.type === toast.type &&
+        t.title === toast.title &&
+        (t.message ?? "") === (toast.message ?? "")
+    );
+    const id = existing ? existing.id : `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    if (existing) {
+      set((state) => ({
+        toasts: state.toasts.map((t) =>
+          t.id === id ? { ...t, count: (t.count ?? 1) + 1 } : t
+        ),
+      }));
+    } else {
+      set((state) => ({ toasts: [...state.toasts, { ...toast, id, count: 1 }] }));
+    }
+    const existingTimer = toastTimers.get(id);
+    if (existingTimer) clearTimeout(existingTimer);
+    toastTimers.set(
+      id,
+      setTimeout(() => {
+        toastTimers.delete(id);
+        get().dismissToast(id);
+      }, 5000)
+    );
   },
 
-  dismissToast: (id) =>
-    set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
+  dismissToast: (id) => {
+    const existingTimer = toastTimers.get(id);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      toastTimers.delete(id);
+    }
+    set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) }));
+  },
 
   refreshWatchlist: async () => {
     try {
@@ -218,6 +250,8 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         session: statusRes.session,
         feed: statusRes.feed,
         instrumentCount: statusRes.instruments.count,
+        instrumentLastRefreshAt: statusRes.instruments.last_refresh_at,
+        instrumentStale: Boolean(statusRes.instruments.is_stale),
         summary: fundsRes.summary,
         positions: posRes.positions,
         holdings: holdRes.holdings,
