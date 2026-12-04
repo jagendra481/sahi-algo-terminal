@@ -180,12 +180,27 @@ export const api = {
   getTradesForOrder: (orderId: string) =>
     request<{ trades: Trade[] }>(`/api/orders/${encodeURIComponent(orderId)}/trades`),
 
-  searchInstruments: (q: string, segment?: string) => {
-    const params = new URLSearchParams({ q, limit: "30" });
-    if (segment) params.set("segment", segment);
-    return request<{ instruments: Instrument[]; total_loaded: number }>(
-      `/api/marketdata/instruments/search?${params.toString()}`
-    );
+  searchInstruments: (
+    q: string,
+    segmentOrOpts?:
+      | string
+      | { segment?: string; category?: string; expiry?: string; option_type?: string }
+  ) => {
+    const params = new URLSearchParams({ q, limit: "50" });
+    if (typeof segmentOrOpts === "string") {
+      if (segmentOrOpts) params.set("segment", segmentOrOpts);
+    } else if (segmentOrOpts) {
+      if (segmentOrOpts.segment) params.set("segment", segmentOrOpts.segment);
+      if (segmentOrOpts.category) params.set("category", segmentOrOpts.category);
+      if (segmentOrOpts.expiry) params.set("expiry", segmentOrOpts.expiry);
+      if (segmentOrOpts.option_type) params.set("option_type", segmentOrOpts.option_type);
+    }
+    return request<{
+      instruments: Instrument[];
+      expiries?: string[];
+      total_matches?: number;
+      total_loaded: number;
+    }>(`/api/marketdata/instruments/search?${params.toString()}`);
   },
 
   refreshInstruments: () =>

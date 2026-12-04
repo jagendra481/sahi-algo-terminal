@@ -4,6 +4,16 @@ import { api, ApiError } from "../api/client";
 import { useTerminalStore } from "../store/useTerminalStore";
 import type { Instrument } from "../types/trading";
 
+const QUICK_CHIPS = [
+  { id: "", label: "All" },
+  { id: "INDEX_OPTIONS", label: "Index Options" },
+  { id: "STOCK_OPTIONS", label: "Stock Options" },
+  { id: "FUTURES", label: "Futures" },
+  { id: "EQUITY", label: "Equity" },
+] as const;
+
+const EXAMPLE_HINTS = ["NIFTY 26000 CE", "BANKNIFTY 55000 PE", "NIFTY FUT", "RELIANCE"];
+
 export function InstrumentSearchBar() {
   const {
     instrumentCount,
@@ -14,30 +24,47 @@ export function InstrumentSearchBar() {
     setActiveSymbol,
     openOrderTicket,
   } = useTerminalStore();
+
   const [query, setQuery] = useState("");
   const [segment, setSegment] = useState<string>("");
+  const [category, setCategory] = useState<string>("");
+  const [expiry, setExpiry] = useState<string>("");
+  const [optionType, setOptionType] = useState<"" | "CE" | "PE">("");
+  const [availableExpiries, setAvailableExpiries] = useState<string[]>([]);
   const [results, setResults] = useState<Instrument[]>([]);
+  const [totalMatches, setTotalMatches] = useState<number>(0);
   const [searching, setSearching] = useState(false);
   const [refreshingMaster, setRefreshingMaster] = useState(false);
 
+  const hasActiveFilter = Boolean(query.trim() || category || expiry || optionType || segment);
+
   useEffect(() => {
     const timer = window.setTimeout(async () => {
-      if (!query.trim()) {
+      if (!hasActiveFilter) {
         setResults([]);
+        setAvailableExpiries([]);
+        setTotalMatches(0);
         return;
       }
       setSearching(true);
       try {
-        const res = await api.searchInstruments(query.trim(), segment || undefined);
+        const res = await api.searchInstruments(query.trim(), {
+          segment: segment || undefined,
+          category: category || undefined,
+          expiry: expiry || undefined,
+          option_type: optionType || undefined,
+        });
         setResults(res.instruments);
+        setAvailableExpiries(res.expiries ?? []);
+        setTotalMatches(res.total_matches ?? res.instruments.length);
       } catch {
         setResults([]);
       } finally {
         setSearching(false);
       }
-    }, 220);
+    }, 200);
     return () => clearTimeout(timer);
-  }, [query, segment]);
+  }, [query, segment, category, expiry, optionType, hasActiveFilter]);
 
   const handleAddWatchlist = async (inst: Instrument) => {
     const sym = inst.symbol || inst.company_name;
@@ -90,30 +117,65 @@ export function InstrumentSearchBar() {
   };
 
   return (
-    <div className="rounded-md border border-slate-200 bg-white p-2.5 dark:border-[#1E222D] dark:bg-[#131722]">
+    <div className="space-y-2 rounded-md border border-slate-200 bg-white p-2.5 dark:border-[#1E222D] dark:bg-[#131722]">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-1 items-center gap-2 min-w-[240px]">
-          <div className="relative flex-1">
+        <div className="flex flex-1 flex-wrap items-center gap-1.5 min-w-[260px]">
+          <div className="relative flex-1 min-w-[200px]">
             <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search Scrip Master (RELIANCE, NIFTY, BANKNIFTY, ISIN...)"
-              className="w-full rounded border border-slate-300 bg-slate-50 py-1.5 pl-8 pr-3 text-xs outline-none focus:border-blue-500 dark:border-[#1E222D] dark:bg-[#0B0E14]"
+              placeholder='Search (e.g. "nifty 26000 ce", "banknifty 55000 pe", "nifty fut", "RELIANCE")'
+              className="w-full rounded border border-slate-300 bg-slate-50 py-1.5 pl-8 pr-3 text-xs text-slate-900 outline-none placeholder:text-slate-400 focus:border-blue-500 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-100"
             />
           </div>
+
+          {/* Segment Selector */}
           <select
             value={segment}
             onChange={(e) => setSegment(e.target.value)}
-            className="rounded border border-slate-300 bg-slate-50 px-2 py-1.5 text-xs outline-none dark:border-[#1E222D] dark:bg-[#0B0E14]"
+            className="rounded border border-slate-300 bg-slate-50 px-2 py-1.5 text-xs text-slate-800 outline-none dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-200"
           >
-            <option value="">All Segments</option>
+            <option value="">All Segs</option>
             <option value="NSE">NSE</option>
             <option value="NFO">NFO</option>
             <option value="BSE">BSE</option>
             <option value="BFO">BFO</option>
           </select>
+
+          {/* Expiry Dropdown */}
+          <select
+            value={expiry}
+            onChange={(e) => setExpiry(e.target.value)}
+            className="rounded border border-slate-300 bg-slate-50 px-2 py-1.5 text-xs text-slate-800 outline-none dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-200"
+            title="Filter by Expiry Date"
+          >
+            <option value="">All Expiries</option>
+            {availableExpiries.map((exp) => (
+              <option key={exp} value={exp}>
+                {exp}
+              </option>
+            ))}
+          </select>
+
+          {/* CE / PE Toggle */}
+          <div className="flex overflow-hidden rounded border border-slate-300 dark:border-[#1E222D]">
+            {(["", "CE", "PE"] as const).map((opt) => (
+              <button
+                key={opt || "ALL"}
+                type="button"
+                onClick={() => setOptionType(opt)}
+                className={`px-2 py-1.5 text-[11px] font-semibold ${
+                  optionType === opt
+                    ? "bg-blue-600 text-white"
+                    : "bg-slate-50 text-slate-600 hover:bg-slate-100 dark:bg-[#0B0E14] dark:text-slate-300 dark:hover:bg-[#1E222D]"
+                }`}
+              >
+                {opt || "CE/PE"}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
@@ -132,22 +194,70 @@ export function InstrumentSearchBar() {
         </div>
       </div>
 
-      {query.trim() && (
-        <div className="mt-2 max-h-56 overflow-y-auto rounded border border-slate-200 dark:border-[#1E222D]">
+      {/* Quick Category Chips */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {QUICK_CHIPS.map((chip) => {
+            const active = category === chip.id;
+            return (
+              <button
+                key={chip.id || "all"}
+                type="button"
+                onClick={() => setCategory(chip.id)}
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                  active
+                    ? "bg-blue-600 text-white"
+                    : "border border-slate-300 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-slate-300 dark:hover:bg-[#1E222D]"
+                }`}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
+        {hasActiveFilter && !searching && (
+          <span className="text-[11px] text-slate-400 tabular-nums">
+            Showing {results.length} of {totalMatches.toLocaleString()} matches
+          </span>
+        )}
+      </div>
+
+      {hasActiveFilter && (
+        <div className="max-h-64 overflow-y-auto rounded border border-slate-200 dark:border-[#1E222D]">
           {searching ? (
             <div className="p-3 text-center text-xs text-slate-500">Searching instruments...</div>
           ) : results.length === 0 ? (
-            <div className="p-3 text-center text-xs text-slate-500">
-              No matching instruments found.
+            <div className="space-y-1.5 p-3 text-center text-xs text-slate-500">
+              <div>No matching instruments found. Try:</div>
+              <div className="flex flex-wrap justify-center gap-1.5">
+                {EXAMPLE_HINTS.map((hint) => (
+                  <button
+                    key={hint}
+                    type="button"
+                    onClick={() => {
+                      setQuery(hint);
+                      setCategory("");
+                      setExpiry("");
+                      setOptionType("");
+                      setSegment("");
+                    }}
+                    className="rounded border border-slate-300 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-blue-600 hover:border-blue-500 dark:border-[#1E222D] dark:bg-[#0B0E14] dark:text-blue-400"
+                  >
+                    {hint}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : (
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50 text-[10px] uppercase text-slate-500 dark:border-[#1E222D] dark:bg-[#0B0E14]">
                 <tr>
-                  <th className="px-2.5 py-1.5">Symbol / Name</th>
-                  <th className="px-2 py-1.5">Seg / Type</th>
-                  <th className="px-2 py-1.5 text-right">ID</th>
-                  <th className="px-2 py-1.5 text-right">Lot / Tick</th>
+                  <th className="px-2.5 py-1.5">Symbol / Underlying</th>
+                  <th className="px-2 py-1.5">Expiry</th>
+                  <th className="px-2 py-1.5 text-right">Strike</th>
+                  <th className="px-2 py-1.5 text-center">Type</th>
+                  <th className="px-2 py-1.5">Seg</th>
+                  <th className="px-2 py-1.5 text-right">Lot</th>
                   <th className="px-2 py-1.5 text-right">LTP</th>
                   <th className="px-2.5 py-1.5 text-right">Actions</th>
                 </tr>
@@ -159,19 +269,37 @@ export function InstrumentSearchBar() {
                   return (
                     <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-[#1A202C]/50">
                       <td className="px-2.5 py-1.5">
-                        <div className="font-medium">{sym}</div>
-                        {r.symbol && r.company_name && (
-                          <div className="text-[10px] text-slate-500">{r.company_name}</div>
+                        <div className="font-semibold">{sym}</div>
+                        {(r.underlying_symbol || r.company_name) && (
+                          <div className="text-[10px] text-slate-500">
+                            {r.underlying_symbol || r.company_name}
+                          </div>
                         )}
                       </td>
-                      <td className="px-2 py-1.5 font-mono text-[11px]">
-                        {r.segment} · {r.instrument_type}
+                      <td className="px-2 py-1.5 font-mono text-[11px] text-slate-500">
+                        {r.expiry_date || "—"}
                       </td>
-                      <td className="px-2 py-1.5 text-right font-mono text-[11px] text-slate-400">
-                        {r.id}
+                      <td className="px-2 py-1.5 text-right font-mono text-[11px] font-semibold tabular-nums">
+                        {r.strike_price > 0 ? r.strike_price.toFixed(0) : "—"}
                       </td>
+                      <td className="px-2 py-1.5 text-center font-mono text-[10px]">
+                        {r.option_type ? (
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-bold ${
+                              r.option_type === "CE"
+                                ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                : "bg-red-500/15 text-red-600 dark:text-red-400"
+                            }`}
+                          >
+                            {r.option_type}
+                          </span>
+                        ) : (
+                          <span className="text-slate-500">{r.instrument_type}</span>
+                        )}
+                      </td>
+                      <td className="px-2 py-1.5 font-mono text-[11px]">{r.segment}</td>
                       <td className="px-2 py-1.5 text-right font-mono text-[11px] tabular-nums">
-                        {r.lot_size} / {r.tick_size}
+                        {r.lot_size}
                       </td>
                       <td className="px-2 py-1.5 text-right font-mono tabular-nums">
                         {live ? live.last_trade_price.toFixed(2) : "—"}
@@ -223,7 +351,7 @@ export function InstrumentSearchBar() {
                           </button>
                           <button
                             onClick={() => handleAddWatchlist(r)}
-                            className="inline-flex items-center gap-0.5 rounded bg-blue-600/15 px-1.5 py-0.5 text-[10px] font-semibold text-blue-400 hover:bg-blue-600/25"
+                            className="inline-flex items-center gap-0.5 rounded bg-blue-600/15 px-1.5 py-0.5 text-[10px] font-semibold text-blue-600 hover:bg-blue-600/25 dark:text-blue-400"
                           >
                             <Plus className="h-3 w-3" />
                             Watch

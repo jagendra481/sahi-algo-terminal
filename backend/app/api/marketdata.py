@@ -33,18 +33,25 @@ async def search_instruments(
     q: str = Query(default="", max_length=64),
     segment: str | None = Query(default=None),
     instrument_type: str | None = Query(default=None),
-    limit: int = Query(default=40, ge=1, le=200),
+    category: str | None = Query(default=None),
+    expiry: str | None = Query(default=None),
+    option_type: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, object]:
-    """Search local scrip master database."""
-    rows = await container.instrument_service.search(
+    """Smart token-based search over local scrip master database."""
+    res = await container.instrument_service.search_with_meta(
         db,
         query=q,
         segment=segment,
         instrument_type=instrument_type,
+        category=category,
+        expiry=expiry,
+        option_type=option_type,
         limit=limit,
     )
+    rows = res["instruments"]
     return {
         "instruments": [
             {
@@ -66,6 +73,8 @@ async def search_instruments(
             }
             for r in rows
         ],
+        "expiries": res["expiries"],
+        "total_matches": res["total_matches"],
         "total_loaded": container.instrument_service.status["count"],
     }
 
