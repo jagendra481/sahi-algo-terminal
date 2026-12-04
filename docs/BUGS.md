@@ -6,6 +6,19 @@ Maintained in **stabilization mode**. All fixed items include root cause, resolu
 
 ## Fixed Bugs
 
+### [BUG-005] Charts Not Updating Live & Server Queue Saturation Under Ticks
+- **Reported Symptom**: Live charts appeared frozen or lagged severely, server felt slow, and user suspected non-Sahi price data.
+- **Root Cause**:
+  1. `ChartWorkspacePanel.tsx` included `candles` in the `createChart()` `useEffect` deps, destroying and rebuilding the entire Lightweight Charts canvas + indicators on every tick; `ChartPanel.tsx` never auto-subscribed its active symbol; `useTerminalStore` kept a single `liveCandle` slot across charts; frontend aligned bars to UTC epoch (`Date.now()`) instead of `09:15 IST`, misaligning `15m`/`1h` bars.
+  2. `CandleService.on_tick()` published 8 separate `candle_update` frames + 1 `tick` frame = **9 EventBus messages per tick**, overflowing the `500`-item WS queue (`4,000` dropped frames out of `4,500` in 500-tick benchmark!).
+  3. Synchronous `RotatingFileHandler` logging, `PaperBroker.on_tick()` full-order scans, and unguarded `StrategyRunner.on_tick()` tasks added unnecessary per-tick event-loop work.
+  4. Audited all HTTP/WS calls: 100% of market data came from Sahi (`sahiapi`), zero third-party price feeds exist, though UI lacked explicit source badges/tooltips.
+- **Fix**:
+  - Normalized epoch seconds/ms in `SahiBrokerAdapter._parse_tick()` & `CandleService.on_tick()`, fixed `get_candles()` gap fill, and fixed `"Completed"` chart marker casing.
+  - Added 8 Hz (`125ms`) coalescing `market_batch` broadcaster in `EventBus`, `QueueHandler` async logging, `_open_order_ids` indexing in `PaperBroker`, and `active_count > 0` strategy guard.
+  - Switched `ChartPanel`, `ChartWorkspacePanel`, and `OptionChartsView` to incremental `series.update()` with IST-anchored `alignBucketMs`, multi-chart `liveCandles` map, auto-subscription on load/switch, Sahi source tooltips, and end-to-end pipeline debug counters on System Health.
+- **Tested By**: `tests/test_phase10_sahi_source_and_live_charts.py` (`44 passed`), `npm.cmd run build`, and before/after 500-tick pipeline benchmark.
+
 ### [BUG-004] PAPER Mode Order Ticket Margin Check Leaked Real Sahi Account Funds
 - **Reported Symptom**: In PAPER mode (while signed into Sahi for market data), `OrderTicketModal` `Check Margin` displayed real Sahi balance (`Avail ₹3,392.01`) instead of PAPER balance (`₹10,00,000`).
 - **Root Cause**: `OrderManager.quote_order_margin()`, `OrderManager.quote_basket_margin()`, and `OptionsService.quote_basket_margin()` checked `execution_mode == "PAPER" and not is_authenticated` before falling through to `self._broker.get_order_margin()` / `get_basket_margin()`.
