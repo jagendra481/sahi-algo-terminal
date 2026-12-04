@@ -658,6 +658,34 @@ export const api = {
   getSystemHealth: () =>
     request<{
       overall_status: "HEALTHY" | "DEGRADED" | "CRITICAL";
+      data_source?: {
+        strict_sahi_only: boolean;
+        badge: string;
+        primary_stream: string;
+        history_snapshot: string;
+        scrip_master: string;
+        chart_library: string;
+        third_party_market_feeds: string[];
+      };
+      server_perf?: {
+        cpu_cores: number;
+        rss_mb: number | null;
+        event_loop_lag_ms: number;
+        tick_rate_per_sec: number;
+        ws_connected_clients: number;
+        ws_current_queue_size: number;
+        ws_max_queue_size: number;
+        ws_dropped_frames: number;
+      };
+      pipeline?: {
+        sahi_ticks_in: number;
+        md_cache_updates: number;
+        candle_bar_updates: number;
+        ws_batches_sent: number;
+        ws_ticks_sent: number;
+        ws_candles_sent: number;
+        ws_dropped_frames: number;
+      };
       rest: {
         authenticated: boolean;
         session_expired: boolean;
@@ -673,7 +701,7 @@ export const api = {
       market_feed: FeedHealth & {
         per_instrument?: Record<
           string,
-          { mode: string; last_tick_at: string; ltp: number | null }
+          { mode: string; last_tick_at: string; source?: string; ltp: number | null }
         >;
         subscribed_ids?: number[];
       };

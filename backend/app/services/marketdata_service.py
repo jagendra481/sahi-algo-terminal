@@ -40,6 +40,9 @@ class MarketDataService:
         self._last_tick_at_by_id: dict[int, datetime] = {}
         self._tick_timestamps: deque[float] = deque(maxlen=5000)
         self._subscribed_ids: dict[int, FeedMode] = {}
+        self.sahi_ticks_in: int = 0
+        self.md_cache_updates: int = 0
+        self.event_loop_lag_ms: float = 0.0
         self._market_feed_connected: bool = False
         self._order_feed_connected: bool = False
         self._last_tick_at: datetime | None = None
@@ -223,6 +226,9 @@ class MarketDataService:
             "last_tick_at": self._last_tick_at.isoformat() if self._last_tick_at else None,
             "tick_rate_per_sec": self.get_tick_rate_per_sec(),
             "rest_latency_ms": self._rest_latency_ms,
+            "sahi_ticks_in": self.sahi_ticks_in,
+            "md_cache_updates": self.md_cache_updates,
+            "event_loop_lag_ms": self.event_loop_lag_ms,
             "last_ws_error": self._last_ws_error,
             "last_close_code": self._last_close_code,
             "reconnect_attempts": self._reconnect_attempts,
@@ -239,6 +245,11 @@ class MarketDataService:
             str(iid): {
                 "mode": self._subscribed_ids.get(iid, "NONE"),
                 "last_tick_at": ts.isoformat(),
+                "source": (
+                    self._latest_ticks[iid].source
+                    if iid in self._latest_ticks
+                    else "unknown"
+                ),
                 "ltp": (
                     self._latest_ticks[iid].last_trade_price
                     if iid in self._latest_ticks
@@ -259,7 +270,11 @@ class MarketDataService:
 
     def _record_tick(self, tick: TickDTO, *, from_rest: bool = False) -> None:
         now = datetime.now(timezone.utc)
+        now_ms = int(now.timestamp() * 1000)
+        tick.source = "sahi_rest" if from_rest else "sahi_ws"
+        tick.received_at_ms = now_ms
         self._tick_timestamps.append(time.monotonic())
+        self.sahi_ticks_in += 1
         if not from_rest:
             self._market_feed_connected = True
             self._state = "CONNECTED"
@@ -269,7 +284,8 @@ class MarketDataService:
         self._last_tick_at = now
         self._last_tick_at_by_id[tick.instrument_id] = now
         self._latest_ticks[tick.instrument_id] = tick
-        self._bus.publish("tick", tick.model_dump())
+        self.md_cache_updates += 1
+        self._bus.enqueue_tick(tick.instrument_id, tick.model_dump())
         for cb in self._on_tick_callbacks:
             try:
                 cb(tick)

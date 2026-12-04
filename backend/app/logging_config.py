@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import atexit
 import logging
+import queue
 import re
-from logging.handlers import RotatingFileHandler
+from logging.handlers import QueueHandler, QueueListener, RotatingFileHandler
 from pathlib import Path
 from typing import Iterable
 
@@ -94,6 +96,11 @@ def setup_logging(log_dir: str, level: str = "INFO") -> None:
     file_handler.setFormatter(fmt)
     file_handler.addFilter(mask_filter)
 
-    root.addHandler(console)
-    root.addHandler(file_handler)
+    log_q: queue.SimpleQueue[logging.LogRecord] = queue.SimpleQueue()
+    q_handler = QueueHandler(log_q)
+    listener = QueueListener(log_q, console, file_handler, respect_handler_level=True)
+    listener.start()
+    atexit.register(listener.stop)
+
+    root.addHandler(q_handler)
     setattr(root, "_sahi_configured", True)

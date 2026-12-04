@@ -114,12 +114,36 @@ async def lifespan(app: FastAPI):
     )
 
     # Wire live ticks to CandleService, PaperBroker, MultiChart alerts & StrategyRunner
+    def _on_tick_strategy(tick: Any) -> None:
+        if strategy_runner.active_count <= 0:
+            return
+        try:
+            task = asyncio.create_task(strategy_runner.on_tick(tick))
+            task.add_done_callback(
+                lambda t: logger.warning("Strategy tick hook error: %s", t.exception())
+                if not t.cancelled() and t.exception() is not None
+                else None
+            )
+        except RuntimeError:
+            pass
+
     marketdata_service.register_tick_listener(candle_service.on_tick)
     marketdata_service.register_tick_listener(paper_broker.on_tick)
     marketdata_service.register_tick_listener(multichart_service.on_tick)
-    marketdata_service.register_tick_listener(
-        lambda tick: asyncio.create_task(strategy_runner.on_tick(tick))
-    )
+    marketdata_service.register_tick_listener(_on_tick_strategy)
+
+    # Start coalesced 8 Hz WebSocket market-data batch pump & lightweight event-loop lag monitor
+    event_bus.start_batch_pump(interval_s=0.125)
+
+    async def _loop_lag_probe() -> None:
+        loop = asyncio.get_running_loop()
+        while True:
+            t0 = loop.time()
+            await asyncio.sleep(1.0)
+            lag_ms = max(0.0, (loop.time() - t0 - 1.0) * 1000.0)
+            marketdata_service.event_loop_lag_ms = round(lag_ms, 2)
+
+    lag_task = asyncio.create_task(_loop_lag_probe())
 
     container = AppContainer(
         settings=settings,
@@ -202,8 +226,11 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        if not lag_task.done():
+            lag_task.cancel()
         if scrip_task is not None and not scrip_task.done():
             scrip_task.cancel()
+        await event_bus.stop_batch_pump()
         await strategy_runner.stop_all_strategies()
         scheduler.shutdown(wait=False)
         await marketdata_service.stop()

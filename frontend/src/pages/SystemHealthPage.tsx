@@ -25,7 +25,7 @@ function formatDuration(secs: number | null | undefined): string {
 }
 
 export function SystemHealthPage() {
-  const { setFeed, setActiveTab, refreshAll, addToast } = useTerminalStore();
+  const { setFeed, setActiveTab, refreshAll, addToast, pipelineStats } = useTerminalStore();
   const [data, setData] = useState<HealthPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [reconnecting, setReconnecting] = useState(false);
@@ -150,18 +150,33 @@ export function SystemHealthPage() {
             <span>SYSTEM: {loading ? "CHECKING..." : data?.overall_status ?? "UNKNOWN"}</span>
           </div>
           <div>
-            <div className="font-semibold text-slate-900 dark:text-slate-100">
-              Mode:{" "}
+            <div className="flex flex-wrap items-center gap-2 font-semibold text-slate-900 dark:text-slate-100">
+              <span>
+                Mode:{" "}
+                <span
+                  className={
+                    data?.mode.execution_mode === "LIVE" ? "text-red-500" : "text-emerald-500"
+                  }
+                >
+                  {data?.mode.execution_mode ?? "PAPER"}
+                </span>
+              </span>
+              <span>·</span>
+              <span>
+                LIVE Gate:{" "}
+                <span className={data?.mode.live_unlocked ? "text-amber-500" : "text-blue-500"}>
+                  {data?.mode.live_unlocked ? "UNLOCKED" : "LOCKED"}
+                </span>
+              </span>
               <span
-                className={
-                  data?.mode.execution_mode === "LIVE" ? "text-red-500" : "text-emerald-500"
+                title={
+                  data?.data_source
+                    ? `${data.data_source.primary_stream}\n${data.data_source.history_snapshot}\n${data.data_source.chart_library}`
+                    : "Sahi API Only"
                 }
+                className="cursor-help rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-500"
               >
-                {data?.mode.execution_mode ?? "PAPER"}
-              </span>{" "}
-              · LIVE Gate:{" "}
-              <span className={data?.mode.live_unlocked ? "text-amber-500" : "text-blue-500"}>
-                {data?.mode.live_unlocked ? "UNLOCKED" : "LOCKED"}
+                Data Source: {data?.data_source?.badge ?? "100% Sahi API (WS + REST)"}
               </span>
             </div>
             <div className="text-[11px] text-slate-500">
@@ -306,7 +321,7 @@ export function SystemHealthPage() {
         {/* Execution Mode & Kill Switch */}
         <div className="rounded-md border border-slate-200 bg-white p-3.5 dark:border-[#1E222D] dark:bg-[#131722]">
           <div className="flex items-center justify-between text-[11px] font-bold uppercase text-slate-500">
-            <span>Safety & Mode Gate</span>
+            <span>Safety & Server Performance</span>
             <span
               className={`rounded px-1.5 py-0.5 text-[10px] ${
                 data?.risk.kill_switch_active
@@ -319,27 +334,90 @@ export function SystemHealthPage() {
           </div>
           <div className="mt-2.5 space-y-1.5 font-mono text-[11px]">
             <div className="flex justify-between">
-              <span className="text-slate-500">Execution Mode:</span>
-              <span className="font-bold">{data?.mode.execution_mode ?? "PAPER"}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">LIVE Gate:</span>
-              <span>{data?.mode.live_unlocked ? "UNLOCKED" : "LOCKED (Safe)"}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Errors Logged (Recent):</span>
-              <span className={(data?.recent_errors.length ?? 0) > 0 ? "text-red-500 font-bold" : ""}>
-                {data?.recent_errors.length ?? 0}
+              <span className="text-slate-500">CPU / RAM RSS:</span>
+              <span>
+                {data?.server_perf?.cpu_cores ?? "—"} cores /{" "}
+                {data?.server_perf?.rss_mb != null ? `${data.server_perf.rss_mb} MB` : "—"}
               </span>
             </div>
-            <div className="pt-1">
+            <div className="flex justify-between">
+              <span className="text-slate-500">Loop Lag / Clients:</span>
+              <span>
+                {data?.server_perf?.event_loop_lag_ms ?? 0} ms /{" "}
+                {data?.server_perf?.ws_connected_clients ?? 0} WS
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-500">Queue Peak / Drops:</span>
+              <span className={(data?.server_perf?.ws_dropped_frames ?? 0) > 0 ? "text-amber-500 font-bold" : ""}>
+                {data?.server_perf?.ws_max_queue_size ?? 0} / {data?.server_perf?.ws_dropped_frames ?? 0}
+              </span>
+            </div>
+            <div className="pt-0.5 flex items-center justify-between">
               <button
                 type="button"
                 onClick={() => setActiveTab("risk")}
                 className="text-[10px] font-sans font-semibold text-blue-500 hover:underline"
               >
-                Open Risk Controls & Limits →
+                Open Risk Controls →
               </button>
+              <span className="text-[10px] text-slate-500">
+                Errors: {data?.recent_errors.length ?? 0}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* End-to-End Live Chart Pipeline Debug Counters */}
+      <div className="rounded-md border border-slate-200 bg-white p-3.5 dark:border-[#1E222D] dark:bg-[#131722]">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+            <Activity className="h-3.5 w-3.5 text-emerald-500" />
+            Live Tick → Chart Debug Pipeline Counters
+          </h3>
+          <span className="text-[10px] text-slate-500">
+            Last UI chart.update():{" "}
+            {pipelineStats.lastChartUpdateAt
+              ? new Date(pipelineStats.lastChartUpdateAt).toLocaleTimeString()
+              : "none yet"}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6 font-mono text-[11px]">
+          <div className="rounded border border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-[#1E222D] dark:bg-[#0B0E14]">
+            <div className="text-[10px] text-slate-500">1. Sahi Ticks In</div>
+            <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              {(data?.pipeline?.sahi_ticks_in ?? 0).toLocaleString()}
+            </div>
+          </div>
+          <div className="rounded border border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-[#1E222D] dark:bg-[#0B0E14]">
+            <div className="text-[10px] text-slate-500">2. Server Cache</div>
+            <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              {(data?.pipeline?.md_cache_updates ?? 0).toLocaleString()}
+            </div>
+          </div>
+          <div className="rounded border border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-[#1E222D] dark:bg-[#0B0E14]">
+            <div className="text-[10px] text-slate-500">3. Candle Builder</div>
+            <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              {(data?.pipeline?.candle_bar_updates ?? 0).toLocaleString()}
+            </div>
+          </div>
+          <div className="rounded border border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-[#1E222D] dark:bg-[#0B0E14]">
+            <div className="text-[10px] text-slate-500">4. WS Batches Out</div>
+            <div className="text-sm font-bold text-blue-500">
+              {(data?.pipeline?.ws_batches_sent ?? 0).toLocaleString()}
+            </div>
+          </div>
+          <div className="rounded border border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-[#1E222D] dark:bg-[#0B0E14]">
+            <div className="text-[10px] text-slate-500">5. Browser WS RX</div>
+            <div className="text-sm font-bold text-emerald-500">
+              {pipelineStats.wsTicksRx.toLocaleString()} / {pipelineStats.wsCandlesRx.toLocaleString()}c
+            </div>
+          </div>
+          <div className="rounded border border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-[#1E222D] dark:bg-[#0B0E14]">
+            <div className="text-[10px] text-slate-500">6. chart.update()</div>
+            <div className="text-sm font-bold text-emerald-500">
+              {pipelineStats.chartSeriesUpdates.toLocaleString()}
             </div>
           </div>
         </div>
@@ -492,8 +570,11 @@ export function SystemHealthPage() {
                 </div>
               ) : (
                 perInstEntries.slice(0, 40).map(([iid, row]) => (
-                  <div key={iid} className="flex items-center justify-between py-1">
+                  <div key={iid} className="flex items-center justify-between gap-2 py-1">
                     <span>#{iid} ({row.mode})</span>
+                    <span className="rounded bg-emerald-500/10 px-1 py-0.5 text-[9px] text-emerald-500">
+                      {row.source ?? "sahi_ws"}
+                    </span>
                     <span>₹{row.ltp != null ? row.ltp.toFixed(2) : "—"}</span>
                     <span className="text-[10px] text-slate-400">
                       {new Date(row.last_tick_at).toLocaleTimeString()}

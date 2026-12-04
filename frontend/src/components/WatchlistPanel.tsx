@@ -3,6 +3,7 @@ import { BarChart2, Plus, Trash2 } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { useTerminalStore } from "../store/useTerminalStore";
 import type { Tick, WatchlistEntry } from "../types/trading";
+import { formatPriceSourceTooltip } from "../utils/chartTime";
 
 export function WatchlistPanel() {
   const {
@@ -121,7 +122,10 @@ export function WatchlistPanel() {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <div className={`text-right font-mono tabular-nums ${flash}`}>
+                  <div
+                    title={formatPriceSourceTooltip(tick, "Sahi REST / Cache")}
+                    className={`cursor-help text-right font-mono tabular-nums ${flash}`}
+                  >
                     <div className="font-semibold">{ltp > 0 ? ltp.toFixed(2) : "—"}</div>
                     <div
                       className={`text-[10px] ${

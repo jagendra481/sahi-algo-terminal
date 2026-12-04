@@ -7,7 +7,7 @@ export function useWebSocketRelay(): void {
   const setFeed = useTerminalStore((s) => s.setFeed);
   const upsertTicksBatch = useTerminalStore((s) => s.upsertTicksBatch);
   const upsertOrder = useTerminalStore((s) => s.upsertOrder);
-  const setLiveCandle = useTerminalStore((s) => s.setLiveCandle);
+  const setLiveCandlesBatch = useTerminalStore((s) => s.setLiveCandlesBatch);
   const pushLog = useTerminalStore((s) => s.pushLog);
   const addToast = useTerminalStore((s) => s.addToast);
 
@@ -17,13 +17,19 @@ export function useWebSocketRelay(): void {
     let flushTimer: number | null = null;
     let closed = false;
     const tickBuffer = new Map<number, Tick>();
+    const candleBuffer = new Map<string, { instrument_id: number; timeframe: Timeframe; candle: Candle }>();
 
-    // Flush batched ticks ~8 times per second to prevent UI thrashing
+    // Flush coalesced ticks & candles ~8 times per second to prevent UI thrashing
     flushTimer = window.setInterval(() => {
       if (tickBuffer.size > 0) {
         const batch = Array.from(tickBuffer.values());
         tickBuffer.clear();
         upsertTicksBatch(batch);
+      }
+      if (candleBuffer.size > 0) {
+        const cBatch = Array.from(candleBuffer.values());
+        candleBuffer.clear();
+        setLiveCandlesBatch(cBatch);
       }
     }, 125);
 
@@ -41,15 +47,27 @@ export function useWebSocketRelay(): void {
           } else if (msg.type === "heartbeat") {
             if (msg.data?.session) setSession(msg.data.session as SessionStatus);
             if (msg.data?.feed) setFeed(msg.data.feed as FeedHealth);
+          } else if (msg.type === "market_batch") {
+            const ticksArr = (msg.data?.ticks ?? []) as Tick[];
+            const candlesArr = (msg.data?.candles ?? []) as {
+              instrument_id: number;
+              timeframe: Timeframe;
+              candle: Candle;
+            }[];
+            for (const t of ticksArr) {
+              tickBuffer.set(t.instrument_id, t);
+            }
+            for (const c of candlesArr) {
+              candleBuffer.set(`${c.instrument_id}:${c.timeframe}`, c);
+            }
           } else if (msg.type === "tick") {
             const t = msg.data as Tick;
             tickBuffer.set(t.instrument_id, t);
           } else if (msg.type === "order_update") {
             upsertOrder(msg.data as Order);
           } else if (msg.type === "candle_update") {
-            setLiveCandle(
-              msg.data as { instrument_id: number; timeframe: Timeframe; candle: Candle }
-            );
+            const cu = msg.data as { instrument_id: number; timeframe: Timeframe; candle: Candle };
+            candleBuffer.set(`${cu.instrument_id}:${cu.timeframe}`, cu);
           } else if (msg.type === "price_alert") {
             addToast({
               type: "warning",
@@ -85,5 +103,5 @@ export function useWebSocketRelay(): void {
       if (flushTimer) clearInterval(flushTimer);
       ws?.close();
     };
-  }, [setSession, setFeed, upsertTicksBatch, upsertOrder, setLiveCandle, pushLog]);
+  }, [setSession, setFeed, upsertTicksBatch, upsertOrder, setLiveCandlesBatch, pushLog, addToast]);
 }

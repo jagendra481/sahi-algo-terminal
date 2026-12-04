@@ -66,12 +66,20 @@ class CandleService:
             lambda: deque(maxlen=self._max_bars)
         )
         self._last_day_volume: dict[int, int] = {}
+        self._last_rest_fetch_at: dict[tuple[int, Timeframe], float] = {}
+        self.bar_updates_count: int = 0
 
     def on_tick(self, tick: TickDTO) -> None:
-        """Fold an incoming live tick into all active timeframe buckets."""
+        """Fold an incoming live tick into all active timeframe buckets in memory."""
         if tick.last_trade_price <= 0:
             return
-        ts_ms = tick.last_trade_time or int(time.time() * 1000)
+        raw_ts = tick.last_trade_time
+        if raw_ts and 0 < raw_ts < 10_000_000_000:
+            ts_ms = raw_ts * 1000
+        elif raw_ts and raw_ts > 0:
+            ts_ms = raw_ts
+        else:
+            ts_ms = int(time.time() * 1000)
         price = tick.last_trade_price
 
         prev_vol = self._last_day_volume.get(tick.instrument_id)
@@ -111,14 +119,8 @@ class CandleService:
                 )
                 series.append(bar)
 
-            self._bus.publish(
-                "candle_update",
-                {
-                    "instrument_id": tick.instrument_id,
-                    "timeframe": tf,
-                    "candle": bar.model_dump(),
-                },
-            )
+            self.bar_updates_count += 1
+            self._bus.enqueue_candle(tick.instrument_id, tf, bar.model_dump())
 
     def get_cached_candles(self, instrument_id: int, timeframe: Timeframe) -> list[CandleDTO]:
         return list(self._series.get((instrument_id, timeframe), ()))
@@ -134,9 +136,20 @@ class CandleService:
         """Return historical + live-stitched candles for an instrument and timeframe."""
         key = (instrument_id, timeframe)
         cached = self._series.get(key)
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        mono_now = time.monotonic()
+        last_fetch = self._last_rest_fetch_at.get(key, 0.0)
+        needs_gap_fill = bool(
+            cached
+            and (now_ms - cached[-1].timestamp) > (INTERVAL_MS[timeframe] * 2)
+            and (mono_now - last_fetch) >= 30.0
+        )
 
-        if timeframe != "1s" and self._auth.is_authenticated and (not cached or len(cached) < 50):
-            now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        if (
+            timeframe != "1s"
+            and self._auth.is_authenticated
+            and (not cached or len(cached) < 50 or needs_gap_fill)
+        ):
             from_ms = now_ms - max(1, days) * 86_400_000
             size: CandleSize = timeframe  # type: ignore[assignment]
             try:
@@ -148,6 +161,7 @@ class CandleService:
                     include_partial=False,
                     oi=oi,
                 )
+                self._last_rest_fetch_at[key] = mono_now
                 if hist:
                     target = self._series[key]
                     existing_tail = [c for c in target if c.timestamp > hist[-1].timestamp]

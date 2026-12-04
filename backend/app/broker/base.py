@@ -310,6 +310,8 @@ class TickDTO(BaseModel):
     total_sell_qty: int = 0
     best_buys: list[DepthLevelDTO] = Field(default_factory=list)
     best_sells: list[DepthLevelDTO] = Field(default_factory=list)
+    source: str = "sahi_ws"
+    received_at_ms: int = 0
 
 
 class CandleDTO(BaseModel):

@@ -88,6 +88,7 @@ class PaperBroker:
         self._total_charges = 0.0
 
         self._orders: Dict[str, OrderDTO] = {}
+        self._open_order_ids: set[str] = set()
         self._trades: Dict[str, list[TradeDTO]] = {}
         self._positions: Dict[tuple[str, str, str], _PaperPositionState] = {}
         self._instrument_ids: Dict[tuple[str, str], int] = {}
@@ -104,6 +105,7 @@ class PaperBroker:
         self._cash = self._initial_capital
         self._total_charges = 0.0
         self._orders.clear()
+        self._open_order_ids.clear()
         self._trades.clear()
         self._positions.clear()
 
@@ -217,6 +219,7 @@ class PaperBroker:
             last_modified_at=now_ms,
         )
         self._orders[oid] = order
+        self._open_order_ids.add(oid)
         self._trades[oid] = []
 
         # Attempt immediate match if REGULAR and reference LTP is known
@@ -227,6 +230,8 @@ class PaperBroker:
                 order.status = "Cancelled"
                 order.cancelled_at = int(time.time() * 1000)
                 order.last_modified_at = order.cancelled_at
+        if order.status not in ("Open", "OpenPartial"):
+            self._open_order_ids.discard(oid)
 
         self._bus.publish("order_update", order.model_dump())
         return order
@@ -261,6 +266,7 @@ class PaperBroker:
         order.status = "Cancelled"
         order.cancelled_at = now_ms
         order.last_modified_at = now_ms
+        self._open_order_ids.discard(order_id)
         self._bus.publish("order_update", order.model_dump())
         return order
 
@@ -272,13 +278,19 @@ class PaperBroker:
             if pos.instrument_id == tick.instrument_id:
                 pos.last_ltp = tick.last_trade_price
 
-        for order in list(self._orders.values()):
-            if order.status not in ("Open", "OpenPartial"):
+        if not self._open_order_ids:
+            return
+        for oid in list(self._open_order_ids):
+            order = self._orders.get(oid)
+            if order is None or order.status not in ("Open", "OpenPartial"):
+                self._open_order_ids.discard(oid)
                 continue
             iid = self._instrument_ids.get((order.exchange_segment, order.symbol), 0)
             if iid == tick.instrument_id:
                 before = order.status
                 self._try_fill_order(order, tick.last_trade_price, iid)
+                if order.status not in ("Open", "OpenPartial"):
+                    self._open_order_ids.discard(oid)
                 if order.status != before:
                     self._bus.publish("order_update", order.model_dump())
 

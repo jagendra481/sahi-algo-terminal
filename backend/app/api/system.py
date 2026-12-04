@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import ctypes
+import os
+import platform
 from typing import Any, Literal
 
 import httpx
@@ -9,6 +12,39 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.api.deps import AppContainer, get_container
+
+
+def _get_process_rss_mb() -> float | None:
+    """Return current process resident memory (MB) on Linux or Windows without extra deps."""
+    try:
+        if os.path.exists("/proc/self/status"):
+            with open("/proc/self/status", "r", encoding="utf-8") as fh:
+                for line in fh:
+                    if line.startswith("VmRSS:"):
+                        kb = int(line.split()[1])
+                        return round(kb / 1024.0, 1)
+        if platform.system() == "Windows":
+            class _PMC(ctypes.Structure):
+                _fields_ = [
+                    ("cb", ctypes.c_ulong),
+                    ("PageFaultCount", ctypes.c_ulong),
+                    ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t),
+                ]
+            pmc = _PMC()
+            pmc.cb = ctypes.sizeof(_PMC)
+            h_proc = ctypes.windll.kernel32.GetCurrentProcess()
+            if ctypes.windll.psapi.GetProcessMemoryInfo(h_proc, ctypes.byref(pmc), pmc.cb):
+                return round(pmc.WorkingSetSize / (1024.0 * 1024.0), 1)
+    except Exception:
+        pass
+    return None
 
 router = APIRouter(prefix="/api/system", tags=["system"])
 
@@ -200,8 +236,40 @@ async def get_system_health(
     ):
         overall_status = "DEGRADED"
 
+    bus_metrics = container.event_bus.get_metrics()
+    rss_mb = _get_process_rss_mb()
+    cpu_cores = os.cpu_count() or 1
+
     return {
         "overall_status": overall_status,
+        "data_source": {
+            "strict_sahi_only": True,
+            "badge": "100% Sahi API (WS + REST)",
+            "primary_stream": "SahiFeed WebSocket (WSS /v1/stream/marketdata)",
+            "history_snapshot": "Sahi REST API (get_candles, get_quotes, get_ltp, get_option_chain)",
+            "scrip_master": "Sahi CDN CSV (assets.sahi.com/external/instruments.csv)",
+            "chart_library": "TradingView Lightweight Charts (local canvas drawing only — no TradingView data feed)",
+            "third_party_market_feeds": [],
+        },
+        "server_perf": {
+            "cpu_cores": cpu_cores,
+            "rss_mb": rss_mb,
+            "event_loop_lag_ms": feed.get("event_loop_lag_ms", 0.0),
+            "tick_rate_per_sec": feed.get("tick_rate_per_sec", 0.0),
+            "ws_connected_clients": bus_metrics["ws_connected_clients"],
+            "ws_current_queue_size": bus_metrics["ws_current_queue_size"],
+            "ws_max_queue_size": bus_metrics["ws_max_queue_size"],
+            "ws_dropped_frames": bus_metrics["ws_dropped_frames"],
+        },
+        "pipeline": {
+            "sahi_ticks_in": feed.get("sahi_ticks_in", 0),
+            "md_cache_updates": feed.get("md_cache_updates", 0),
+            "candle_bar_updates": container.candle_service.bar_updates_count,
+            "ws_batches_sent": bus_metrics["ws_batches_sent"],
+            "ws_ticks_sent": bus_metrics["ws_ticks_sent"],
+            "ws_candles_sent": bus_metrics["ws_candles_sent"],
+            "ws_dropped_frames": bus_metrics["ws_dropped_frames"],
+        },
         "rest": {
             "authenticated": bool(auth_status.get("authenticated")),
             "session_expired": bool(auth_status.get("session_expired")),

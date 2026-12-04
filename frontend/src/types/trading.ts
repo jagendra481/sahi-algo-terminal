@@ -178,6 +178,8 @@ export interface Tick {
   total_sell_qty?: number;
   best_buys?: DepthLevel[];
   best_sells?: DepthLevel[];
+  source?: string;
+  received_at_ms?: number;
 }
 
 export interface Candle {

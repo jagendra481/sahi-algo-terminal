@@ -30,6 +30,7 @@ import {
 import { api } from "../../api/client";
 import { useTerminalStore } from "../../store/useTerminalStore";
 import type { Candle, Instrument, Timeframe } from "../../types/trading";
+import { alignBucketMs, formatPriceSourceTooltip, normalizeTsMs } from "../../utils/chartTime";
 import {
   calcAtr,
   calcBollinger,
@@ -102,14 +103,17 @@ export function ChartWorkspacePanel({
     session,
     feed,
     ticks,
+    liveCandles,
     positions,
     orders,
     openOrderTicket,
     addToast,
     refreshWatchlist,
+    bumpChartSeriesUpdates,
   } = useTerminalStore();
 
   const [candles, setCandles] = useState<Candle[]>([]);
+  const [dataRev, setDataRev] = useState(0);
   const [compareCandles, setCompareCandles] = useState<Candle[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -145,9 +149,13 @@ export function ChartWorkspacePanel({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const mainSeriesRef = useRef<ISeriesApi<any> | null>(null);
+  const volSeriesRef = useRef<ISeriesApi<any> | null>(null);
+  const compareSeriesRef = useRef<ISeriesApi<any> | null>(null);
+  const indSeriesRef = useRef<{ config: ChartIndicatorConfig; series: ISeriesApi<any>[] }[]>([]);
   const syncingRef = useRef(false);
   const candlesRef = useRef<Candle[]>([]);
-  const rafTickRef = useRef<number | null>(null);
+  const lastLiveBarRef = useRef<Candle | null>(null);
+  const lastHaBarRef = useRef<Candle | null>(null);
   candlesRef.current = candles;
 
   // Fetch candles (historical + cache) whenever symbol/timeframe changes
@@ -163,14 +171,23 @@ export function ChartWorkspacePanel({
             timeframe: config.timeframe === "1s" ? "1m" : config.timeframe,
             days: 3,
           });
-          if (!cancelled) setCandles(b.combined_candles);
+          if (!cancelled) {
+            setCandles(b.combined_candles);
+            setDataRev((r) => r + 1);
+          }
         } else {
           const days = config.timeframe === "1d" ? 180 : config.timeframe === "1h" ? 30 : 5;
           const res = await api.getCandles(config.instrument_id, config.timeframe, days);
-          if (!cancelled) setCandles(res.candles);
+          if (!cancelled) {
+            setCandles(res.candles);
+            setDataRev((r) => r + 1);
+          }
         }
       } catch {
-        if (!cancelled) setCandles([]);
+        if (!cancelled) {
+          setCandles([]);
+          setDataRev((r) => r + 1);
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -255,58 +272,10 @@ export function ChartWorkspacePanel({
     return () => clearTimeout(t);
   }, [compareOpen, compareQ]);
 
-  // Batched live tick update (~8 Hz / RAF throttled)
   const latestTick = ticks[config.instrument_id];
-  useEffect(() => {
-    if (!latestTick || latestTick.last_trade_price <= 0 || config.isStraddleSynthetic) return;
-    if (rafTickRef.current) cancelAnimationFrame(rafTickRef.current);
-    rafTickRef.current = requestAnimationFrame(() => {
-      const px = latestTick.last_trade_price;
-      const tfSec =
-        config.timeframe === "1s"
-          ? 1
-          : config.timeframe === "1m"
-            ? 60
-            : config.timeframe === "3m"
-              ? 180
-              : config.timeframe === "5m"
-                ? 300
-                : config.timeframe === "15m"
-                  ? 900
-                  : config.timeframe === "30m"
-                    ? 1800
-                    : config.timeframe === "1h"
-                      ? 3600
-                      : 86400;
-      const bucketMs = Math.floor(Date.now() / (tfSec * 1000)) * (tfSec * 1000);
-      setCandles((prev) => {
-        if (prev.length === 0) {
-          return [{ timestamp: bucketMs, open: px, high: px, low: px, close: px, volume: 1 }];
-        }
-        const last = prev[prev.length - 1];
-        if (last.timestamp === bucketMs) {
-          if (last.close === px) return prev;
-          const next = [...prev];
-          next[next.length - 1] = {
-            ...last,
-            high: Math.max(last.high, px),
-            low: Math.min(last.low, px),
-            close: px,
-          };
-          return next;
-        }
-        if (bucketMs > last.timestamp) {
-          return [...prev, { timestamp: bucketMs, open: last.close, high: Math.max(last.close, px), low: Math.min(last.close, px), close: px, volume: 1 }];
-        }
-        return prev;
-      });
-    });
-    return () => {
-      if (rafTickRef.current) cancelAnimationFrame(rafTickRef.current);
-    };
-  }, [latestTick?.last_trade_price, config.timeframe, config.isStraddleSynthetic]);
+  const backendLiveCandle = liveCandles[`${config.instrument_id}:${config.timeframe}`];
 
-  // Build & populate TradingView Lightweight Chart
+  // Build structural TradingView Lightweight Chart ONCE per structural config change (never on ticks!)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -335,42 +304,17 @@ export function ChartWorkspacePanel({
       height: el.clientHeight || 260,
     });
 
-    const sourceCandles =
-      config.chartType === "heikin_ashi" ? toHeikinAshi(candles) : [...candles];
-    sourceCandles.sort((a, b) => a.timestamp - b.timestamp);
-
     let mainSeries: ISeriesApi<any>;
     if (config.chartType === "line") {
       mainSeries = chart.addSeries(LineSeries, { color: "#3B82F6", lineWidth: 2 });
-      mainSeries.setData(
-        sourceCandles.map((c) => ({
-          time: Math.floor(c.timestamp / 1000) as UTCTimestamp,
-          value: c.close,
-        }))
-      );
     } else if (config.chartType === "area") {
       mainSeries = chart.addSeries(AreaSeries, {
         lineColor: "#3B82F6",
         topColor: "rgba(59,130,246,0.35)",
         bottomColor: "rgba(59,130,246,0.02)",
       });
-      mainSeries.setData(
-        sourceCandles.map((c) => ({
-          time: Math.floor(c.timestamp / 1000) as UTCTimestamp,
-          value: c.close,
-        }))
-      );
     } else if (config.chartType === "bars") {
       mainSeries = chart.addSeries(BarSeries, { upColor: "#10B981", downColor: "#EF4444" });
-      mainSeries.setData(
-        sourceCandles.map((c) => ({
-          time: Math.floor(c.timestamp / 1000) as UTCTimestamp,
-          open: c.open,
-          high: c.high,
-          low: c.low,
-          close: c.close,
-        }))
-      );
     } else {
       mainSeries = chart.addSeries(CandlestickSeries, {
         upColor: "#10B981",
@@ -379,137 +323,70 @@ export function ChartWorkspacePanel({
         wickUpColor: "#10B981",
         wickDownColor: "#EF4444",
       });
-      mainSeries.setData(
-        sourceCandles.map((c) => ({
-          time: Math.floor(c.timestamp / 1000) as UTCTimestamp,
-          open: c.open,
-          high: c.high,
-          low: c.low,
-          close: c.close,
-        }))
-      );
     }
 
-    // Indicators
     const activeInds = config.indicators.filter((i) => i.enabled !== false);
     const hasVol = activeInds.some((i) => i.type === "volume");
     const hasOsc = activeInds.some((i) => i.type === "rsi" || i.type === "macd" || i.type === "atr");
+
+    let volS: ISeriesApi<any> | null = null;
     if (hasVol) {
-      const volS = chart.addSeries(HistogramSeries, {
+      volS = chart.addSeries(HistogramSeries, {
         priceFormat: { type: "volume" },
         priceScaleId: "volume",
       });
       chart.priceScale("volume").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
-      volS.setData(
-        sourceCandles.map((c) => ({
-          time: Math.floor(c.timestamp / 1000) as UTCTimestamp,
-          value: c.volume,
-          color: c.close >= c.open ? "rgba(16,185,129,0.28)" : "rgba(239,68,68,0.28)",
-        }))
-      );
     }
-
     if (hasOsc) {
       mainSeries.priceScale().applyOptions({ scaleMargins: { top: 0.05, bottom: 0.25 } });
     }
 
+    const createdInds: { config: ChartIndicatorConfig; series: ISeriesApi<any>[] }[] = [];
     for (const ind of activeInds) {
       if (ind.type === "ema") {
-        const s = chart.addSeries(LineSeries, { color: ind.color, lineWidth: 1, title: `EMA(${ind.period ?? 20})` });
-        s.setData(calcEma(sourceCandles, ind.period ?? 20));
+        createdInds.push({ config: ind, series: [chart.addSeries(LineSeries, { color: ind.color, lineWidth: 1, title: `EMA(${ind.period ?? 20})` })] });
       } else if (ind.type === "sma") {
-        const s = chart.addSeries(LineSeries, { color: ind.color, lineWidth: 1, title: `SMA(${ind.period ?? 20})` });
-        s.setData(calcSma(sourceCandles, ind.period ?? 20));
+        createdInds.push({ config: ind, series: [chart.addSeries(LineSeries, { color: ind.color, lineWidth: 1, title: `SMA(${ind.period ?? 20})` })] });
       } else if (ind.type === "vwap") {
-        const s = chart.addSeries(LineSeries, { color: ind.color, lineWidth: 2, title: "VWAP" });
-        s.setData(calcVwap(sourceCandles));
+        createdInds.push({ config: ind, series: [chart.addSeries(LineSeries, { color: ind.color, lineWidth: 2, title: "VWAP" })] });
       } else if (ind.type === "supertrend") {
-        const s = chart.addSeries(LineSeries, { color: ind.color, lineWidth: 1, title: "Supertrend" });
-        s.setData(calcSupertrend(sourceCandles, ind.period ?? 10, ind.multiplier ?? 3));
+        createdInds.push({ config: ind, series: [chart.addSeries(LineSeries, { color: ind.color, lineWidth: 1, title: "Supertrend" })] });
       } else if (ind.type === "bollinger") {
-        const bb = calcBollinger(sourceCandles, ind.period ?? 20, ind.multiplier ?? 2);
-        const uS = chart.addSeries(LineSeries, { color: ind.color, lineWidth: 1, title: "BB Upper" });
-        const lS = chart.addSeries(LineSeries, { color: ind.color, lineWidth: 1, title: "BB Lower" });
-        uS.setData(bb.upper);
-        lS.setData(bb.lower);
+        createdInds.push({
+          config: ind,
+          series: [
+            chart.addSeries(LineSeries, { color: ind.color, lineWidth: 1, title: "BB Upper" }),
+            chart.addSeries(LineSeries, { color: ind.color, lineWidth: 1, title: "BB Lower" }),
+          ],
+        });
       } else if (ind.type === "rsi") {
-        const rS = chart.addSeries(LineSeries, { color: ind.color, lineWidth: 1, priceScaleId: "osc", title: "RSI" });
         chart.priceScale("osc").applyOptions({ scaleMargins: { top: 0.78, bottom: 0.02 } });
-        rS.setData(calcRsi(sourceCandles, ind.period ?? 14));
+        createdInds.push({ config: ind, series: [chart.addSeries(LineSeries, { color: ind.color, lineWidth: 1, priceScaleId: "osc", title: "RSI" })] });
       } else if (ind.type === "atr") {
-        const aS = chart.addSeries(LineSeries, { color: ind.color, lineWidth: 1, priceScaleId: "osc", title: "ATR" });
         chart.priceScale("osc").applyOptions({ scaleMargins: { top: 0.78, bottom: 0.02 } });
-        aS.setData(calcAtr(sourceCandles, ind.period ?? 14));
+        createdInds.push({ config: ind, series: [chart.addSeries(LineSeries, { color: ind.color, lineWidth: 1, priceScaleId: "osc", title: "ATR" })] });
       } else if (ind.type === "macd") {
-        const fast = calcEma(sourceCandles, 12);
-        const slow = calcEma(sourceCandles, 26);
-        const macdVals = fast.map((f, idx) => ({
-          time: f.time,
-          value: Number((f.value - (slow[idx]?.value ?? f.value)).toFixed(2)),
-        }));
-        const mS = chart.addSeries(LineSeries, { color: ind.color, lineWidth: 1, priceScaleId: "osc", title: "MACD" });
         chart.priceScale("osc").applyOptions({ scaleMargins: { top: 0.78, bottom: 0.02 } });
-        mS.setData(macdVals);
+        createdInds.push({ config: ind, series: [chart.addSeries(LineSeries, { color: ind.color, lineWidth: 1, priceScaleId: "osc", title: "MACD" })] });
       }
     }
 
-    // Compare overlay (normalized % change)
-    if (config.compareSymbol && compareCandles.length > 0) {
-      const cmpBase = chart.addSeries(LineSeries, {
+    let cmpSeries: ISeriesApi<any> | null = null;
+    if (config.compareSymbol) {
+      cmpSeries = chart.addSeries(LineSeries, {
         color: "#F97316",
         lineWidth: 2,
         priceScaleId: "compare",
         title: `${config.compareSymbol} %`,
       });
       chart.priceScale("compare").applyOptions({ position: "left" } as any);
-      cmpBase.setData(toNormalizedCompare(compareCandles));
     }
 
-    // Horizontal lines for active Positions (Entry) & active Price Alerts
-    const matchingPos = positions.filter(
-      (p) => p.symbol === config.symbol && p.net_qty !== 0 && p.net_avg_price > 0
-    );
-    for (const pos of matchingPos) {
-      mainSeries.createPriceLine({
-        price: pos.net_avg_price,
-        color: pos.net_qty > 0 ? "#10B981" : "#EF4444",
-        lineWidth: 2,
-        lineStyle: 2,
-        axisLabelVisible: true,
-        title: `Entry (${pos.net_qty})`,
-      });
-    }
-    for (const al of alerts.filter((a) => a.is_active)) {
-      mainSeries.createPriceLine({
-        price: al.target_price,
-        color: "#F59E0B",
-        lineWidth: 1,
-        lineStyle: 1,
-        axisLabelVisible: true,
-        title: `Alert ${al.condition === "ABOVE" ? "▲" : "▼"}`,
-      });
-    }
-
-    // Order / strategy markers
-    if (sourceCandles.length > 0) {
-      const symOrders = orders.filter(
-        (o) => o.symbol === config.symbol && o.status === "COMPLETED" && o.avg_price > 0
-      );
-      const markers: SeriesMarker<Time>[] = symOrders
-        .map((o) => ({
-          time: Math.floor((o.last_modified_at || o.created_at) / 1000) as UTCTimestamp,
-          position: (o.txn_type === "B" ? "belowBar" : "aboveBar") as "belowBar" | "aboveBar",
-          color: o.txn_type === "B" ? "#10B981" : "#EF4444",
-          shape: (o.txn_type === "B" ? "arrowUp" : "arrowDown") as "arrowUp" | "arrowDown",
-          text: `${o.txn_type} ${o.qty}`,
-        }))
-        .sort((a, b) => Number(a.time) - Number(b.time));
-      createSeriesMarkers(mainSeries, markers);
-    }
-
-    chart.timeScale().fitContent();
     chartRef.current = chart;
     mainSeriesRef.current = mainSeries;
+    volSeriesRef.current = volS;
+    compareSeriesRef.current = cmpSeries;
+    indSeriesRef.current = createdInds;
 
     chart.subscribeCrosshairMove((param) => {
       if (syncingRef.current) return;
@@ -538,19 +415,249 @@ export function ChartWorkspacePanel({
       chart.remove();
       chartRef.current = null;
       mainSeriesRef.current = null;
+      volSeriesRef.current = null;
+      compareSeriesRef.current = null;
+      indSeriesRef.current = [];
+    };
+  }, [theme, config.chartType, config.logScale, config.indicators, config.compareSymbol]);
+
+  useEffect(() => {
+    chartRef.current?.timeScale().applyOptions({ secondsVisible: config.timeframe === "1s" });
+  }, [config.timeframe]);
+
+  // Populate historical data, indicators & markers ONLY on full load / config reset (never on every tick)
+  useEffect(() => {
+    const chart = chartRef.current;
+    const mainSeries = mainSeriesRef.current;
+    if (!chart || !mainSeries) return;
+
+    const rawSorted = [...candles].sort((a, b) => a.timestamp - b.timestamp);
+    lastLiveBarRef.current = rawSorted[rawSorted.length - 1] ?? null;
+
+    const sourceCandles =
+      config.chartType === "heikin_ashi" ? toHeikinAshi(rawSorted) : rawSorted;
+    lastHaBarRef.current = sourceCandles[sourceCandles.length - 1] ?? null;
+
+    if (config.chartType === "line" || config.chartType === "area") {
+      mainSeries.setData(
+        sourceCandles.map((c) => ({
+          time: Math.floor(c.timestamp / 1000) as UTCTimestamp,
+          value: c.close,
+        }))
+      );
+    } else {
+      mainSeries.setData(
+        sourceCandles.map((c) => ({
+          time: Math.floor(c.timestamp / 1000) as UTCTimestamp,
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+        }))
+      );
+    }
+
+    if (volSeriesRef.current) {
+      volSeriesRef.current.setData(
+        sourceCandles.map((c) => ({
+          time: Math.floor(c.timestamp / 1000) as UTCTimestamp,
+          value: c.volume,
+          color: c.close >= c.open ? "rgba(16,185,129,0.28)" : "rgba(239,68,68,0.28)",
+        }))
+      );
+    }
+
+    for (const item of indSeriesRef.current) {
+      const ind = item.config;
+      if (ind.type === "ema") item.series[0]?.setData(calcEma(sourceCandles, ind.period ?? 20));
+      else if (ind.type === "sma") item.series[0]?.setData(calcSma(sourceCandles, ind.period ?? 20));
+      else if (ind.type === "vwap") item.series[0]?.setData(calcVwap(sourceCandles));
+      else if (ind.type === "supertrend") item.series[0]?.setData(calcSupertrend(sourceCandles, ind.period ?? 10, ind.multiplier ?? 3));
+      else if (ind.type === "bollinger") {
+        const bb = calcBollinger(sourceCandles, ind.period ?? 20, ind.multiplier ?? 2);
+        item.series[0]?.setData(bb.upper);
+        item.series[1]?.setData(bb.lower);
+      } else if (ind.type === "rsi") item.series[0]?.setData(calcRsi(sourceCandles, ind.period ?? 14));
+      else if (ind.type === "atr") item.series[0]?.setData(calcAtr(sourceCandles, ind.period ?? 14));
+      else if (ind.type === "macd") {
+        const fast = calcEma(sourceCandles, 12);
+        const slow = calcEma(sourceCandles, 26);
+        item.series[0]?.setData(
+          fast.map((f, idx) => ({
+            time: f.time,
+            value: Number((f.value - (slow[idx]?.value ?? f.value)).toFixed(2)),
+          }))
+        );
+      }
+    }
+
+    if (compareSeriesRef.current && compareCandles.length > 0) {
+      compareSeriesRef.current.setData(toNormalizedCompare(compareCandles));
+    }
+
+    const matchingPos = positions.filter(
+      (p) => p.symbol === config.symbol && p.net_qty !== 0 && p.net_avg_price > 0
+    );
+    const createdLines: any[] = [];
+    for (const pos of matchingPos) {
+      createdLines.push(
+        mainSeries.createPriceLine({
+          price: pos.net_avg_price,
+          color: pos.net_qty > 0 ? "#10B981" : "#EF4444",
+          lineWidth: 2,
+          lineStyle: 2,
+          axisLabelVisible: true,
+          title: `Entry (${pos.net_qty})`,
+        })
+      );
+    }
+    for (const al of alerts.filter((a) => a.is_active)) {
+      createdLines.push(
+        mainSeries.createPriceLine({
+          price: al.target_price,
+          color: "#F59E0B",
+          lineWidth: 1,
+          lineStyle: 1,
+          axisLabelVisible: true,
+          title: `Alert ${al.condition === "ABOVE" ? "▲" : "▼"}`,
+        })
+      );
+    }
+
+    if (sourceCandles.length > 0) {
+      const symOrders = orders.filter(
+        (o) => o.symbol === config.symbol && o.status.toUpperCase() === "COMPLETED" && o.avg_price > 0
+      );
+      const markers: SeriesMarker<Time>[] = symOrders
+        .map((o) => ({
+          time: Math.floor((o.last_modified_at || o.created_at) / 1000) as UTCTimestamp,
+          position: (o.txn_type === "B" ? "belowBar" : "aboveBar") as "belowBar" | "aboveBar",
+          color: o.txn_type === "B" ? "#10B981" : "#EF4444",
+          shape: (o.txn_type === "B" ? "arrowUp" : "arrowDown") as "arrowUp" | "arrowDown",
+          text: `${o.txn_type} ${o.qty}`,
+        }))
+        .sort((a, b) => Number(a.time) - Number(b.time));
+      createSeriesMarkers(mainSeries, markers);
+    }
+
+    chart.timeScale().fitContent();
+    return () => {
+      for (const ln of createdLines) {
+        try {
+          mainSeries.removePriceLine(ln);
+        } catch {
+          // ignore if series disposed
+        }
+      }
     };
   }, [
     theme,
-    config.timeframe,
     config.chartType,
     config.logScale,
     config.indicators,
     config.compareSymbol,
-    candles,
+    config.symbol,
+    dataRev,
+    candles.length > 0,
     compareCandles,
     positions,
     alerts,
     orders,
+  ]);
+
+  // Fast incremental live bar update via mainSeries.update() using IST-anchored buckets (never rebuilds chart!)
+  useEffect(() => {
+    const mainSeries = mainSeriesRef.current;
+    if (!mainSeries || config.isStraddleSynthetic) return;
+
+    let incoming: Candle | null = null;
+    if (backendLiveCandle) {
+      incoming = backendLiveCandle;
+    } else if (latestTick && latestTick.last_trade_price > 0) {
+      const px = latestTick.last_trade_price;
+      const bucketMs = alignBucketMs(normalizeTsMs(latestTick.last_trade_time), config.timeframe);
+      const prev = lastLiveBarRef.current;
+      if (!prev || bucketMs > prev.timestamp) {
+        const openPx = prev ? prev.close : px;
+        incoming = {
+          timestamp: bucketMs,
+          open: openPx,
+          high: Math.max(openPx, px),
+          low: Math.min(openPx, px),
+          close: px,
+          volume: 1,
+        };
+      } else if (bucketMs === prev.timestamp) {
+        if (prev.close === px && prev.high >= px && prev.low <= px) return;
+        incoming = {
+          ...prev,
+          high: Math.max(prev.high, px),
+          low: Math.min(prev.low, px),
+          close: px,
+        };
+      }
+    }
+
+    if (!incoming) return;
+    const prevRaw = lastLiveBarRef.current;
+    if (prevRaw && incoming.timestamp < prevRaw.timestamp) return;
+    lastLiveBarRef.current = incoming;
+
+    // Update candlesRef without triggering full chart rebuild
+    if (candlesRef.current.length === 0) {
+      candlesRef.current = [incoming];
+    } else {
+      const lastIdx = candlesRef.current.length - 1;
+      if (candlesRef.current[lastIdx].timestamp === incoming.timestamp) {
+        candlesRef.current[lastIdx] = incoming;
+      } else if (incoming.timestamp > candlesRef.current[lastIdx].timestamp) {
+        candlesRef.current.push(incoming);
+      }
+    }
+
+    let plotBar = incoming;
+    if (config.chartType === "heikin_ashi") {
+      const prevHa = lastHaBarRef.current;
+      const haClose = (incoming.open + incoming.high + incoming.low + incoming.close) / 4;
+      const haOpen = prevHa ? (prevHa.open + prevHa.close) / 2 : (incoming.open + incoming.close) / 2;
+      plotBar = {
+        ...incoming,
+        open: haOpen,
+        high: Math.max(incoming.high, haOpen, haClose),
+        low: Math.min(incoming.low, haOpen, haClose),
+        close: haClose,
+      };
+      lastHaBarRef.current = plotBar;
+    }
+
+    const t = Math.floor(plotBar.timestamp / 1000) as UTCTimestamp;
+    if (config.chartType === "line" || config.chartType === "area") {
+      mainSeries.update({ time: t, value: plotBar.close });
+    } else {
+      mainSeries.update({
+        time: t,
+        open: plotBar.open,
+        high: plotBar.high,
+        low: plotBar.low,
+        close: plotBar.close,
+      });
+    }
+    if (volSeriesRef.current) {
+      volSeriesRef.current.update({
+        time: t,
+        value: plotBar.volume,
+        color: plotBar.close >= plotBar.open ? "rgba(16,185,129,0.28)" : "rgba(239,68,68,0.28)",
+      });
+    }
+    bumpChartSeriesUpdates();
+  }, [
+    backendLiveCandle,
+    latestTick?.last_trade_price,
+    latestTick?.received_at_ms,
+    config.timeframe,
+    config.chartType,
+    config.isStraddleSynthetic,
+    bumpChartSeriesUpdates,
   ]);
 
   // Apply external crosshair sync
@@ -813,7 +920,12 @@ export function ChartWorkspacePanel({
 
           {/* Live Price & OHLC Header */}
           <div className="flex items-center gap-1.5 font-mono tabular-nums">
-            <span className="font-bold">₹{liveLtp.toFixed(2)}</span>
+            <span
+              title={formatPriceSourceTooltip(latestTick, "Sahi REST Candles")}
+              className="cursor-help font-bold"
+            >
+              ₹{liveLtp.toFixed(2)}
+            </span>
             <span className={chg >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}>
               {chg >= 0 ? "+" : ""}
               {chg.toFixed(1)} ({chgPct.toFixed(2)}%)

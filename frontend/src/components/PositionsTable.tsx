@@ -2,10 +2,11 @@ import { useState } from "react";
 import { AlertTriangle, XCircle } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { useTerminalStore } from "../store/useTerminalStore";
+import { formatPriceSourceTooltip } from "../utils/chartTime";
 import type { Position } from "../types/trading";
 
 export function PositionsTable() {
-  const { positions, prevPrices, refreshAll, addToast } = useTerminalStore();
+  const { positions, ticks, prevPrices, refreshAll, addToast } = useTerminalStore();
   const [confirmAll, setConfirmAll] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
@@ -117,7 +118,10 @@ export function PositionsTable() {
                     <td className="px-2 py-2 text-right font-mono tabular-nums">
                       {pos.net_avg_price.toFixed(2)}
                     </td>
-                    <td className={`px-2 py-2 text-right font-mono tabular-nums ${flashClass}`}>
+                    <td
+                      title={formatPriceSourceTooltip(ticks[pos.instrument_id], "Sahi REST LTP")}
+                      className={`cursor-help px-2 py-2 text-right font-mono tabular-nums ${flashClass}`}
+                    >
                       {pos.ltp.toFixed(2)}
                     </td>
                     <td

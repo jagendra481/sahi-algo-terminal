@@ -19,6 +19,7 @@ import type {
   OptionUnderlyingPreset,
   PayoffLegDraft,
 } from "../../types/trading";
+import { formatPriceSourceTooltip } from "../../utils/chartTime";
 
 const ROW_HEIGHT = 38;
 const VIEWPORT_HEIGHT = 500;
@@ -685,7 +686,7 @@ export function OptionChainView({
                           className={`h-full pr-1 text-right font-bold text-emerald-700 hover:underline dark:text-emerald-400 ${
                             ceItm ? "bg-amber-500/5" : ""
                           } ${ce?.flashClass ?? ""}`}
-                          title="Click to trade Call"
+                          title={ce ? `Click to trade Call\n${formatPriceSourceTooltip(ticks[ce.instrument_id], "Sahi Option Chain")}` : "Click to trade Call"}
                         >
                           {ce ? ce.last_trade_price.toFixed(2) : "—"}
                         </button>
@@ -845,7 +846,7 @@ export function OptionChainView({
                           className={`h-full pl-1 text-left font-bold text-red-700 hover:underline dark:text-red-400 ${
                             peItm ? "bg-amber-500/5" : ""
                           } ${pe?.flashClass ?? ""}`}
-                          title="Click to trade Put"
+                          title={pe ? `Click to trade Put\n${formatPriceSourceTooltip(ticks[pe.instrument_id], "Sahi Option Chain")}` : "Click to trade Put"}
                         >
                           {pe ? pe.last_trade_price.toFixed(2) : "—"}
                         </button>

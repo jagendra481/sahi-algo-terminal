@@ -41,6 +41,13 @@ interface TerminalState {
   ticks: Record<number, Tick>;
   prevPrices: Record<number, number>;
   liveCandle: { instrument_id: number; timeframe: Timeframe; candle: Candle } | null;
+  liveCandles: Record<string, Candle>;
+  pipelineStats: {
+    wsTicksRx: number;
+    wsCandlesRx: number;
+    chartSeriesUpdates: number;
+    lastChartUpdateAt: number | null;
+  };
   activeSymbol: ActiveSymbol;
   orderDraft: OrderTicketDraft | null;
   logs: LogEvent[];
@@ -58,6 +65,10 @@ interface TerminalState {
   upsertTicksBatch: (ticksList: Tick[]) => void;
   upsertOrder: (order: Order) => void;
   setLiveCandle: (payload: { instrument_id: number; timeframe: Timeframe; candle: Candle }) => void;
+  setLiveCandlesBatch: (
+    payloads: { instrument_id: number; timeframe: Timeframe; candle: Candle }[]
+  ) => void;
+  bumpChartSeriesUpdates: () => void;
   pushLog: (log: LogEvent) => void;
   clearLogs: () => void;
   addToast: (toast: Omit<ToastItem, "id">) => void;
@@ -107,6 +118,13 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   ticks: {},
   prevPrices: {},
   liveCandle: null,
+  liveCandles: {},
+  pipelineStats: {
+    wsTicksRx: 0,
+    wsCandlesRx: 0,
+    chartSeriesUpdates: 0,
+    lastChartUpdateAt: null,
+  },
   activeSymbol: { instrument_id: 12027, symbol: "RELIANCE", exchange_segment: "NSE", lot_size: 1 },
   orderDraft: null,
   logs: [],
@@ -139,6 +157,10 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         prevPrices: { ...state.prevPrices, [tick.instrument_id]: oldPrice },
         ticks: { ...state.ticks, [tick.instrument_id]: tick },
         positions: updatedPositions,
+        pipelineStats: {
+          ...state.pipelineStats,
+          wsTicksRx: state.pipelineStats.wsTicksRx + 1,
+        },
       };
     }),
 
@@ -164,6 +186,10 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         prevPrices: nextPrev,
         ticks: nextTicks,
         positions: updatedPositions,
+        pipelineStats: {
+          ...state.pipelineStats,
+          wsTicksRx: state.pipelineStats.wsTicksRx + ticksList.length,
+        },
       };
     }),
 
@@ -180,7 +206,45 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       return { orders: next };
     }),
 
-  setLiveCandle: (liveCandle) => set({ liveCandle }),
+  setLiveCandle: (liveCandle) =>
+    set((state) => ({
+      liveCandle,
+      liveCandles: {
+        ...state.liveCandles,
+        [`${liveCandle.instrument_id}:${liveCandle.timeframe}`]: liveCandle.candle,
+      },
+      pipelineStats: {
+        ...state.pipelineStats,
+        wsCandlesRx: state.pipelineStats.wsCandlesRx + 1,
+      },
+    })),
+
+  setLiveCandlesBatch: (payloads) =>
+    set((state) => {
+      if (payloads.length === 0) return state;
+      const next = { ...state.liveCandles };
+      for (const p of payloads) {
+        next[`${p.instrument_id}:${p.timeframe}`] = p.candle;
+      }
+      const last = payloads[payloads.length - 1];
+      return {
+        liveCandle: last,
+        liveCandles: next,
+        pipelineStats: {
+          ...state.pipelineStats,
+          wsCandlesRx: state.pipelineStats.wsCandlesRx + payloads.length,
+        },
+      };
+    }),
+
+  bumpChartSeriesUpdates: () =>
+    set((state) => ({
+      pipelineStats: {
+        ...state.pipelineStats,
+        chartSeriesUpdates: state.pipelineStats.chartSeriesUpdates + 1,
+        lastChartUpdateAt: Date.now(),
+      },
+    })),
 
   pushLog: (log) =>
     set((state) => ({
@@ -258,6 +322,22 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         orders: ordRes.orders,
         watchlist: wlRes.items,
       });
+
+      // Ensure watchlist, active chart symbol, and open positions stay subscribed cleanly
+      if (statusRes.session?.authenticated) {
+        const subIds = new Set<number>();
+        const activeId = get().activeSymbol.instrument_id;
+        if (activeId > 0) subIds.add(activeId);
+        for (const w of wlRes.items) {
+          if (w.instrument_id > 0) subIds.add(w.instrument_id);
+        }
+        for (const p of posRes.positions) {
+          if (p.net_qty !== 0 && p.instrument_id > 0) subIds.add(p.instrument_id);
+        }
+        if (subIds.size > 0) {
+          api.subscribeInstruments(Array.from(subIds), "QUOTE").catch(() => {});
+        }
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to load terminal data";
       get().addToast({ type: "error", title: "Refresh failed", message: msg });

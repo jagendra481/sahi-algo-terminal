@@ -568,6 +568,19 @@ class SahiBrokerAdapter(BrokerAdapter):
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _normalize_ts_ms(raw_ts: Any) -> int | None:
+        if raw_ts is None:
+            return None
+        try:
+            val = int(raw_ts)
+        except (TypeError, ValueError):
+            return None
+        if val <= 0:
+            return None
+        # Convert epoch seconds (10 digits) to epoch milliseconds (13 digits) if needed
+        return val * 1000 if val < 10_000_000_000 else val
+
+    @staticmethod
     def _parse_tick(raw: dict[str, Any], instrument_id: int | None = None, mode: str = "QUOTE") -> TickDTO:
         iid = int(raw.get("instrument_id") or instrument_id or 0)
         return TickDTO(
@@ -576,7 +589,7 @@ class SahiBrokerAdapter(BrokerAdapter):
             instrument_type=str(raw.get("instrument_type", "")),
             mode=mode,
             last_trade_price=paise_to_rupees(raw.get("last_trade_price", 0)),
-            last_trade_time=raw.get("last_trade_time"),
+            last_trade_time=SahiBrokerAdapter._normalize_ts_ms(raw.get("last_trade_time")),
             last_trade_qty=int(raw.get("last_trade_qty") or 0),
             volume_today=int(raw.get("volume_today") or 0),
             average_price=paise_to_rupees(raw.get("average_price", 0)),

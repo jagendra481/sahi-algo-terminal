@@ -8,6 +8,7 @@ import {
   LineSeries,
   type IChartApi,
   type ISeriesApi,
+  type ISeriesMarkersPluginApi,
   type SeriesMarker,
   type Time,
   type UTCTimestamp,
@@ -15,6 +16,7 @@ import {
 import { api } from "../api/client";
 import { useTerminalStore } from "../store/useTerminalStore";
 import type { Candle, Timeframe } from "../types/trading";
+import { alignBucketMs, formatPriceSourceTooltip, normalizeTsMs } from "../utils/chartTime";
 
 const TIMEFRAMES: Timeframe[] = ["1s", "1m", "3m", "5m", "15m", "30m", "1h", "1d"];
 
@@ -29,7 +31,16 @@ function computeEma(candles: Candle[], period: number): { time: UTCTimestamp; va
 }
 
 export function ChartPanel() {
-  const { activeSymbol, theme, liveCandle, orders, openOrderTicket, ticks } = useTerminalStore();
+  const {
+    activeSymbol,
+    theme,
+    liveCandles,
+    orders,
+    openOrderTicket,
+    ticks,
+    session,
+    bumpChartSeriesUpdates,
+  } = useTerminalStore();
 
   const [timeframe, setTimeframe] = useState<Timeframe>("5m");
   const [showEma, setShowEma] = useState(true);
@@ -42,6 +53,14 @@ export function ChartPanel() {
   const volSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const ema9Ref = useRef<ISeriesApi<"Line"> | null>(null);
   const ema21Ref = useRef<ISeriesApi<"Line"> | null>(null);
+  const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
+  const lastCandleRef = useRef<Candle | null>(null);
+
+  // Auto-subscribe the active chart instrument on SahiFeed so ticks stream immediately
+  useEffect(() => {
+    if (!session?.authenticated || activeSymbol.instrument_id <= 0) return;
+    api.subscribeInstruments([activeSymbol.instrument_id], "QUOTE").catch(() => {});
+  }, [activeSymbol.instrument_id, session?.authenticated]);
 
   // Load candles on instrument / timeframe change
   useEffect(() => {
@@ -52,9 +71,13 @@ export function ChartPanel() {
         const res = await api.getCandles(activeSymbol.instrument_id, timeframe, timeframe === "1d" ? 180 : 5);
         if (!cancelled) {
           setCandles(res.candles);
+          lastCandleRef.current = res.candles[res.candles.length - 1] ?? null;
         }
       } catch {
-        if (!cancelled) setCandles([]);
+        if (!cancelled) {
+          setCandles([]);
+          lastCandleRef.current = null;
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -65,7 +88,7 @@ export function ChartPanel() {
     };
   }, [activeSymbol.instrument_id, timeframe]);
 
-  // Create & configure TradingView Lightweight Chart
+  // Create & configure TradingView Lightweight Chart (only recreated on theme switch)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -111,6 +134,7 @@ export function ChartPanel() {
 
     const e9 = chart.addSeries(LineSeries, { color: "#38BDF8", lineWidth: 1, title: "EMA 9" });
     const e21 = chart.addSeries(LineSeries, { color: "#F59E0B", lineWidth: 1, title: "EMA 21" });
+    markersPluginRef.current = createSeriesMarkers(cSeries, []);
 
     chartRef.current = chart;
     candleSeriesRef.current = cSeries;
@@ -130,10 +154,15 @@ export function ChartPanel() {
 
     return () => {
       ro.disconnect();
+      markersPluginRef.current = null;
       chart.remove();
       chartRef.current = null;
     };
-  }, [theme, timeframe]);
+  }, [theme]);
+
+  useEffect(() => {
+    chartRef.current?.timeScale().applyOptions({ secondsVisible: timeframe === "1s" });
+  }, [timeframe]);
 
   // Populate series + order markers when candles or orders update
   useEffect(() => {
@@ -143,14 +172,17 @@ export function ChartPanel() {
     const e21 = ema21Ref.current;
     if (!cSeries || !vSeries || !e9 || !e21) return;
 
-    const cData = candles.map((c) => ({
+    const sorted = [...candles].sort((a, b) => a.timestamp - b.timestamp);
+    lastCandleRef.current = sorted[sorted.length - 1] ?? null;
+
+    const cData = sorted.map((c) => ({
       time: Math.floor(c.timestamp / 1000) as UTCTimestamp,
       open: c.open,
       high: c.high,
       low: c.low,
       close: c.close,
     }));
-    const vData = candles.map((c) => ({
+    const vData = sorted.map((c) => ({
       time: Math.floor(c.timestamp / 1000) as UTCTimestamp,
       value: c.volume,
       color: c.close >= c.open ? "rgba(16,185,129,0.35)" : "rgba(239,68,68,0.35)",
@@ -160,8 +192,8 @@ export function ChartPanel() {
     vSeries.setData(vData);
 
     if (showEma) {
-      e9.setData(computeEma(candles, 9));
-      e21.setData(computeEma(candles, 21));
+      e9.setData(computeEma(sorted, 9));
+      e21.setData(computeEma(sorted, 21));
     } else {
       e9.setData([]);
       e21.setData([]);
@@ -169,7 +201,7 @@ export function ChartPanel() {
 
     // Overlay filled order markers for the active symbol
     const markers: SeriesMarker<Time>[] = orders
-      .filter((o) => o.symbol === activeSymbol.symbol && o.status === "Completed" && o.created_at > 0)
+      .filter((o) => o.symbol === activeSymbol.symbol && o.status.toUpperCase() === "COMPLETED" && o.created_at > 0)
       .map((o) => ({
         time: Math.floor(o.created_at / 1000) as UTCTimestamp,
         position: o.txn_type === "B" ? ("belowBar" as const) : ("aboveBar" as const),
@@ -179,35 +211,75 @@ export function ChartPanel() {
       }))
       .sort((a, b) => Number(a.time) - Number(b.time));
 
-    createSeriesMarkers(cSeries, markers);
+    markersPluginRef.current?.setMarkers(markers);
   }, [candles, orders, activeSymbol.symbol, showEma]);
 
-  // Apply real-time WebSocket candle updates
+  // Apply real-time WebSocket candle updates incrementally via series.update()
+  const activeCandleKey = `${activeSymbol.instrument_id}:${timeframe}`;
+  const liveCandle = liveCandles[activeCandleKey];
   useEffect(() => {
     if (!liveCandle) return;
-    if (
-      liveCandle.instrument_id !== activeSymbol.instrument_id ||
-      liveCandle.timeframe !== timeframe
-    ) {
-      return;
-    }
-    const c = liveCandle.candle;
-    const t = Math.floor(c.timestamp / 1000) as UTCTimestamp;
+    const prev = lastCandleRef.current;
+    if (prev && liveCandle.timestamp < prev.timestamp) return;
+    lastCandleRef.current = liveCandle;
+    const t = Math.floor(liveCandle.timestamp / 1000) as UTCTimestamp;
     candleSeriesRef.current?.update({
       time: t,
-      open: c.open,
-      high: c.high,
-      low: c.low,
-      close: c.close,
+      open: liveCandle.open,
+      high: liveCandle.high,
+      low: liveCandle.low,
+      close: liveCandle.close,
     });
     volSeriesRef.current?.update({
       time: t,
-      value: c.volume,
-      color: c.close >= c.open ? "rgba(16,185,129,0.35)" : "rgba(239,68,68,0.35)",
+      value: liveCandle.volume,
+      color: liveCandle.close >= liveCandle.open ? "rgba(16,185,129,0.35)" : "rgba(239,68,68,0.35)",
     });
-  }, [liveCandle, activeSymbol.instrument_id, timeframe]);
+    bumpChartSeriesUpdates();
+  }, [liveCandle, bumpChartSeriesUpdates]);
 
-  const ltp = ticks[activeSymbol.instrument_id]?.last_trade_price ?? candles[candles.length - 1]?.close ?? 0;
+  // Immediate tick stitching fallback if tick arrived ahead of batch candle frame
+  const activeTick = ticks[activeSymbol.instrument_id];
+  useEffect(() => {
+    if (!activeTick || activeTick.last_trade_price <= 0) return;
+    const px = activeTick.last_trade_price;
+    const bucketMs = alignBucketMs(normalizeTsMs(activeTick.last_trade_time), timeframe);
+    const prev = lastCandleRef.current;
+    let nextBar: Candle;
+    if (!prev || bucketMs > prev.timestamp) {
+      const openPx = prev ? prev.close : px;
+      nextBar = {
+        timestamp: bucketMs,
+        open: openPx,
+        high: Math.max(openPx, px),
+        low: Math.min(openPx, px),
+        close: px,
+        volume: 1,
+      };
+    } else if (bucketMs === prev.timestamp) {
+      if (prev.close === px && prev.high >= px && prev.low <= px) return;
+      nextBar = {
+        ...prev,
+        high: Math.max(prev.high, px),
+        low: Math.min(prev.low, px),
+        close: px,
+      };
+    } else {
+      return;
+    }
+    lastCandleRef.current = nextBar;
+    const t = Math.floor(nextBar.timestamp / 1000) as UTCTimestamp;
+    candleSeriesRef.current?.update({
+      time: t,
+      open: nextBar.open,
+      high: nextBar.high,
+      low: nextBar.low,
+      close: nextBar.close,
+    });
+    bumpChartSeriesUpdates();
+  }, [activeTick?.last_trade_price, activeTick?.received_at_ms, timeframe, bumpChartSeriesUpdates]);
+
+  const ltp = activeTick?.last_trade_price ?? candles[candles.length - 1]?.close ?? 0;
 
   return (
     <div className="flex flex-col rounded-md border border-slate-200 bg-white dark:border-[#1E222D] dark:bg-[#131722]">
@@ -218,7 +290,10 @@ export function ChartPanel() {
             {activeSymbol.exchange_segment}
           </span>
           {ltp > 0 && (
-            <span className="font-mono text-xs font-bold tabular-nums text-emerald-400">
+            <span
+              title={formatPriceSourceTooltip(activeTick, "Sahi REST Candles")}
+              className="cursor-help font-mono text-xs font-bold tabular-nums text-emerald-400"
+            >
               ₹{ltp.toFixed(2)}
             </span>
           )}

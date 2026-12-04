@@ -17,6 +17,7 @@ import { RefreshCw } from "lucide-react";
 import { api } from "../../api/client";
 import { useTerminalStore } from "../../store/useTerminalStore";
 import type { Candle, OptionChain, Order, Timeframe } from "../../types/trading";
+import { alignBucketMs, normalizeTsMs } from "../../utils/chartTime";
 
 const OPT_TIMEFRAMES: Timeframe[] = ["1m", "3m", "5m", "15m"];
 
@@ -157,6 +158,9 @@ function OptionCandlePane({
   const ema21Ref = useRef<ISeriesApi<"Line"> | null>(null);
   const stRef = useRef<ISeriesApi<"Line"> | null>(null);
   const syncingRef = useRef(false);
+  const lastCandleCountRef = useRef(0);
+  const lastTitleRef = useRef("");
+  const lastTfRef = useRef<Timeframe>(timeframe);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -234,13 +238,42 @@ function OptionCandlePane({
     };
   }, [theme, timeframe, height]);
 
-  // Populate series
+  // Populate series cleanly, using incremental update() when only the live bar changes
   useEffect(() => {
     const cSeries = candleSeriesRef.current;
     const vSeries = volSeriesRef.current;
     if (!cSeries || !vSeries) return;
 
     const sorted = [...candles].sort((a, b) => a.timestamp - b.timestamp);
+    const sameContext =
+      lastTitleRef.current === title &&
+      lastTfRef.current === timeframe &&
+      lastCandleCountRef.current > 0 &&
+      (sorted.length === lastCandleCountRef.current || sorted.length === lastCandleCountRef.current + 1);
+
+    if (sameContext && sorted.length > 0) {
+      const last = sorted[sorted.length - 1];
+      const t = Math.floor(last.timestamp / 1000) as UTCTimestamp;
+      cSeries.update({
+        time: t,
+        open: last.open,
+        high: last.high,
+        low: last.low,
+        close: last.close,
+      });
+      vSeries.update({
+        time: t,
+        value: last.volume,
+        color: last.close >= last.open ? "rgba(16,185,129,0.28)" : "rgba(239,68,68,0.28)",
+      });
+      lastCandleCountRef.current = sorted.length;
+      return;
+    }
+
+    lastTitleRef.current = title;
+    lastTfRef.current = timeframe;
+    lastCandleCountRef.current = sorted.length;
+
     cSeries.setData(
       sorted.map((c) => ({
         time: Math.floor(c.timestamp / 1000) as UTCTimestamp,
@@ -265,7 +298,7 @@ function OptionCandlePane({
 
     if (symbolMatch && sorted.length > 0) {
       const symOrders = orders.filter(
-        (o) => o.symbol === symbolMatch && o.status === "COMPLETED" && o.avg_price > 0
+        (o) => o.symbol === symbolMatch && o.status.toUpperCase() === "COMPLETED" && o.avg_price > 0
       );
       const markers: SeriesMarker<Time>[] = symOrders
         .map((o) => ({
@@ -280,7 +313,7 @@ function OptionCandlePane({
     }
 
     chartRef.current?.timeScale().fitContent();
-  }, [candles, orders, symbolMatch, showVwap, showEma, showSupertrend]);
+  }, [candles, orders, symbolMatch, showVwap, showEma, showSupertrend, title, timeframe]);
 
   // Apply external synchronized crosshair
   useEffect(() => {
@@ -424,20 +457,12 @@ export function OptionChartsView({
     loadBundle();
   }, [loadBundle]);
 
-  // Stitch live WS ticks onto the active contract candles + combined straddle premium
+  // Stitch live WS ticks onto the active contract candles + combined straddle premium (IST-anchored)
   const mergeLiveCandle = (base: Candle[], iid: number, fallbackPrice: number): Candle[] => {
-    const tfMs =
-      timeframe === "1m"
-        ? 60_000
-        : timeframe === "3m"
-          ? 180_000
-          : timeframe === "5m"
-            ? 300_000
-            : 900_000;
     const live = ticks[iid];
     const px = live?.last_trade_price || fallbackPrice;
     if (!px || px <= 0) return base;
-    const bucket = Math.floor(Date.now() / tfMs) * tfMs;
+    const bucket = alignBucketMs(normalizeTsMs(live?.last_trade_time), timeframe);
     if (base.length === 0) {
       return [{ timestamp: bucket, open: px, high: px, low: px, close: px, volume: live?.volume_today ?? 1 }];
     }
