@@ -27,10 +27,27 @@ class SendToApprovalBody(BaseModel):
     lots: int = Field(default=1, ge=1, le=100)
 
 
+class TestConnectionBody(BaseModel):
+    provider: str | None = None
+    model: str | None = None
+
+
 @router.get("/config")
 async def get_ai_config(container: AppContainer = Depends(get_container)) -> dict[str, object]:
     """Return AI Analyst model, rate/cost limits, usage, and second-opinion settings (never exposes API key)."""
     return container.ai_analyst.get_config()
+
+
+@router.post("/test-connection")
+async def test_ai_connection(
+    body: TestConnectionBody | None = None,
+    container: AppContainer = Depends(get_container),
+) -> dict[str, object]:
+    """Send a tiny 'reply with the word OK' probe and return sanitized HTTP diagnostics."""
+    return await container.ai_analyst.test_connection(
+        provider_override=body.provider if body else None,
+        model_override=body.model if body else None,
+    )
 
 
 @router.put("/config")

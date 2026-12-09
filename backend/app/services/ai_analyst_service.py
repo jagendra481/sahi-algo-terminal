@@ -39,6 +39,11 @@ GEMINI_MODELS_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/model
 
 # Official pricing ($ per 1M tokens)
 MODEL_PRICING_PER_MTOK: dict[str, tuple[float, float]] = {
+    "gemini-3.5-flash-lite": (0.10, 0.40),
+    "gemini-3.5-flash": (0.30, 1.20),
+    "gemini-flash-lite-latest": (0.10, 0.40),
+    "gemini-flash-latest": (0.15, 0.60),
+    "gemini-pro-latest": (1.25, 10.00),
     "gemini-2.5-flash": (0.15, 0.60),
     "gemini-2.5-pro": (1.25, 10.00),
     "claude-sonnet-5-5": (2.00, 10.00),
@@ -46,6 +51,196 @@ MODEL_PRICING_PER_MTOK: dict[str, tuple[float, float]] = {
     "claude-opus-5-5": (4.00, 20.00),
     "claude-fable-5-2": (8.00, 40.00),
 }
+
+_GEMINI_TYPE_MAP = {
+    "object": "OBJECT",
+    "array": "ARRAY",
+    "string": "STRING",
+    "integer": "INTEGER",
+    "number": "NUMBER",
+    "boolean": "BOOLEAN",
+}
+
+
+def _sanitize_api_key(key: str | None) -> str:
+    """Trim whitespace, CR/LF, and accidental surrounding quotes from API keys."""
+    if not key:
+        return ""
+    return re.sub(r"[\s\"']+", "", key.strip())
+
+
+def _mask_secret(secret: str) -> str:
+    cleaned = _sanitize_api_key(secret)
+    if not cleaned:
+        return "<not-set>"
+    if len(cleaned) <= 8:
+        return "***"
+    return f"{cleaned[:4]}...{cleaned[-4:]}"
+
+
+def _shorten_value(val: Any, max_str: int = 260) -> Any:
+    if isinstance(val, str):
+        if len(val) > max_str:
+            return f"{val[:max_str]}... <truncated len={len(val)}>"
+        return val
+    if isinstance(val, list):
+        return [_shorten_value(v, max_str=max_str) for v in val[:6]]
+    if isinstance(val, dict):
+        out: dict[str, Any] = {}
+        for k, v in val.items():
+            if k in ("data",) and isinstance(v, str) and len(v) > 64:
+                out[k] = f"<base64_omitted len={len(v)}>"
+            else:
+                out[k] = _shorten_value(v, max_str=max_str)
+        return out
+    return val
+
+
+def _sanitize_request_for_log(
+    url: str, headers: dict[str, str], payload: dict[str, Any]
+) -> dict[str, Any]:
+    clean_url = re.sub(r"([?&])key=[^&]+", r"\1key=[REDACTED]", url)
+    masked_headers: dict[str, str] = {}
+    for k, v in headers.items():
+        if k.lower() in ("x-goog-api-key", "x-api-key", "authorization"):
+            masked_headers[k] = _mask_secret(v)
+        else:
+            masked_headers[k] = v
+    return {
+        "method": "POST",
+        "url": clean_url,
+        "headers": masked_headers,
+        "body": _shorten_value(payload, max_str=260),
+    }
+
+
+def to_gemini_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Convert internal JSON Schema to Gemini's supported OpenAPI 3.0 subset.
+
+    Drops unsupported keywords like additionalProperties, $ref, $defs, oneOf,
+    minimum, maximum, maxItems, minItems so Gemini never rejects with 400.
+    """
+    out: dict[str, Any] = {}
+    raw_type = schema.get("type")
+    if isinstance(raw_type, list):
+        non_null = [t for t in raw_type if t != "null"]
+        raw_type = non_null[0] if non_null else "string"
+        if "null" in schema.get("type", []):
+            out["nullable"] = True
+    if isinstance(raw_type, str):
+        mapped = _GEMINI_TYPE_MAP.get(raw_type.lower(), raw_type.upper())
+        out["type"] = mapped
+
+    if "description" in schema and isinstance(schema["description"], str):
+        out["description"] = schema["description"]
+    if "enum" in schema and isinstance(schema["enum"], list):
+        out["enum"] = list(schema["enum"])
+    if "nullable" in schema and isinstance(schema["nullable"], bool):
+        out["nullable"] = schema["nullable"]
+
+    if out.get("type") == "OBJECT" and isinstance(schema.get("properties"), dict):
+        props: dict[str, Any] = {}
+        for k, prop_schema in schema["properties"].items():
+            if isinstance(prop_schema, dict):
+                props[k] = to_gemini_schema(prop_schema)
+        out["properties"] = props
+        if isinstance(schema.get("required"), list):
+            out["required"] = [r for r in schema["required"] if r in props]
+    elif out.get("type") == "ARRAY" and isinstance(schema.get("items"), dict):
+        out["items"] = to_gemini_schema(schema["items"])
+
+    return out
+
+
+class AiProviderHttpError(Exception):
+    """Structured HTTP error captured from Gemini/Anthropic with full sanitized body."""
+
+    def __init__(
+        self,
+        *,
+        provider: str,
+        http_status: int,
+        category: str,
+        error_code: int | str | None,
+        error_status: str,
+        error_message: str,
+        error_details: Any,
+        raw_body: Any,
+        sanitized_request: dict[str, Any],
+        latency_ms: float = 0.0,
+    ) -> None:
+        self.provider = provider
+        self.http_status = http_status
+        self.category = category
+        self.error_code = error_code
+        self.error_status = error_status
+        self.error_message = error_message
+        self.error_details = error_details
+        self.raw_body = raw_body
+        self.sanitized_request = sanitized_request
+        self.latency_ms = latency_ms
+        super().__init__(self.short_summary())
+
+    def short_summary(self) -> str:
+        status_tag = f" {self.error_status}" if self.error_status else ""
+        return (
+            f"{self.provider.upper()} HTTP {self.http_status}{status_tag} "
+            f"[{self.category}]: {self.error_message}"
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "provider": self.provider,
+            "http_status": self.http_status,
+            "category": self.category,
+            "error": {
+                "code": self.error_code,
+                "status": self.error_status,
+                "message": self.error_message,
+                "details": self.error_details,
+            },
+            "raw_body": self.raw_body,
+            "sanitized_request": self.sanitized_request,
+        }
+
+
+def _classify_provider_error(
+    http_status: int, error_status: str, error_message: str
+) -> str:
+    st_u = (error_status or "").upper()
+    msg_l = (error_message or "").lower()
+    if (
+        http_status == 401
+        or "api_key_invalid" in msg_l
+        or "api key not valid" in msg_l
+        or "api key expired" in msg_l
+        or "invalid x-api-key" in msg_l
+        or "authentication_error" in st_u.lower()
+    ):
+        return "INVALID_KEY"
+    if http_status == 403:
+        if "key" in msg_l or "permission" in msg_l:
+            return "INVALID_KEY"
+        return "PROVIDER_ERROR"
+    if (
+        http_status == 404
+        or st_u == "NOT_FOUND"
+        or "is not found" in msg_l
+        or "no longer available" in msg_l
+        or "not_found_error" in st_u.lower()
+    ):
+        return "MODEL_NOT_FOUND"
+    if (
+        http_status == 429
+        or st_u == "RESOURCE_EXHAUSTED"
+        or "quota" in msg_l
+        or "rate limit" in msg_l
+        or "rate_limit" in msg_l
+    ):
+        return "QUOTA_EXCEEDED"
+    if http_status == 400:
+        return "BAD_REQUEST"
+    return "PROVIDER_ERROR"
 
 AI_SYSTEM_PROMPT = (
     "You are an institutional Indian equity/F&O trading analyst assistant. "
@@ -105,35 +300,7 @@ AI_OUTPUT_JSON_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
-GEMINI_RESPONSE_SCHEMA: dict[str, Any] = {
-    "type": "OBJECT",
-    "properties": {
-        "action": {"type": "STRING", "enum": ["BUY", "SELL", "EXIT", "HOLD", "NO_TRADE"]},
-        "confidence": {"type": "INTEGER"},
-        "entry_price": {"type": "NUMBER"},
-        "entry_low": {"type": "NUMBER"},
-        "entry_high": {"type": "NUMBER"},
-        "stop_loss": {"type": "NUMBER"},
-        "targets": {"type": "ARRAY", "items": {"type": "NUMBER"}},
-        "risk_reward": {"type": "NUMBER"},
-        "key_reasons": {"type": "ARRAY", "items": {"type": "STRING"}},
-        "invalidation": {"type": "STRING"},
-        "regime_comment": {"type": "STRING"},
-    },
-    "required": [
-        "action",
-        "confidence",
-        "entry_price",
-        "entry_low",
-        "entry_high",
-        "stop_loss",
-        "targets",
-        "risk_reward",
-        "key_reasons",
-        "invalidation",
-        "regime_comment",
-    ],
-}
+GEMINI_RESPONSE_SCHEMA: dict[str, Any] = to_gemini_schema(AI_OUTPUT_JSON_SCHEMA)
 
 
 def run_sanity_checks(
@@ -274,7 +441,7 @@ class AiAnalystService:
     def _resolve_provider(self) -> Literal["gemini", "anthropic"]:
         if self.provider in ("gemini", "anthropic"):
             return self.provider  # type: ignore[return-value]
-        if self._settings.gemini_api_key.strip():
+        if _sanitize_api_key(self._settings.gemini_api_key):
             return "gemini"
         return "anthropic"
 
@@ -287,8 +454,8 @@ class AiAnalystService:
     def get_config(self) -> dict[str, Any]:
         self._reset_daily_if_needed()
         active_prov = self._resolve_provider()
-        gem_ok = bool(self._settings.gemini_api_key.strip())
-        ant_ok = bool(self._settings.anthropic_api_key.strip())
+        gem_ok = bool(_sanitize_api_key(self._settings.gemini_api_key))
+        ant_ok = bool(_sanitize_api_key(self._settings.anthropic_api_key))
         return {
             "provider": self.provider,
             "active_provider": active_prov,
@@ -339,31 +506,304 @@ class AiAnalystService:
             self.auto_on_strategy_signal = bool(updates["auto_on_strategy_signal"])
         return self.get_config()
 
-    async def _post_anthropic(self, payload: dict[str, Any]) -> tuple[dict[str, Any], float]:
+    async def _post_http_json(
+        self,
+        *,
+        provider: Literal["gemini", "anthropic"],
+        url: str,
+        headers: dict[str, str],
+        payload: dict[str, Any],
+    ) -> tuple[dict[str, Any], float]:
         t0 = time.perf_counter()
+        sanitized_req = _sanitize_request_for_log(url, headers, payload)
+        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            resp = await client.post(url, headers=headers, json=payload)
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+
+        if resp.status_code >= 400:
+            raw_body: Any
+            try:
+                raw_body = resp.json()
+            except Exception:
+                raw_body = resp.text[:2000]
+
+            err_obj = raw_body.get("error") if isinstance(raw_body, dict) else {}
+            if not isinstance(err_obj, dict):
+                err_obj = {}
+            err_code = err_obj.get("code") or err_obj.get("type") or resp.status_code
+            err_status = str(err_obj.get("status") or err_obj.get("type") or "")
+            err_msg = str(err_obj.get("message") or (raw_body if isinstance(raw_body, str) else resp.reason_phrase or "HTTP error"))
+            err_details = err_obj.get("details")
+            category = _classify_provider_error(resp.status_code, err_status, err_msg)
+            logger.warning(
+                "AI provider %s HTTP %s [%s] err=%s req=%s",
+                provider,
+                resp.status_code,
+                category,
+                json.dumps(raw_body, default=str)[:1200],
+                json.dumps(sanitized_req, default=str)[:800],
+            )
+            raise AiProviderHttpError(
+                provider=provider,
+                http_status=resp.status_code,
+                category=category,
+                error_code=err_code,
+                error_status=err_status,
+                error_message=err_msg,
+                error_details=err_details,
+                raw_body=raw_body,
+                sanitized_request=sanitized_req,
+                latency_ms=latency_ms,
+            )
+
+        data = resp.json()
+        return data, latency_ms
+
+    async def _post_anthropic(self, payload: dict[str, Any]) -> tuple[dict[str, Any], float]:
         headers = {
-            "x-api-key": self._settings.anthropic_api_key.strip(),
+            "x-api-key": _sanitize_api_key(self._settings.anthropic_api_key),
             "anthropic-version": ANTHROPIC_VERSION,
             "content-type": "application/json",
         }
-        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-            resp = await client.post(ANTHROPIC_MESSAGES_URL, headers=headers, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-        return data, round((time.perf_counter() - t0) * 1000.0, 1)
+        return await self._post_http_json(
+            provider="anthropic",
+            url=ANTHROPIC_MESSAGES_URL,
+            headers=headers,
+            payload=payload,
+        )
 
     async def _post_gemini(self, model: str, payload: dict[str, Any]) -> tuple[dict[str, Any], float]:
-        t0 = time.perf_counter()
         headers = {
-            "x-goog-api-key": self._settings.gemini_api_key.strip(),
+            "x-goog-api-key": _sanitize_api_key(self._settings.gemini_api_key),
             "Content-Type": "application/json",
         }
-        url = f"{GEMINI_MODELS_BASE_URL}/{model}:generateContent"
-        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-            resp = await client.post(url, headers=headers, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-        return data, round((time.perf_counter() - t0) * 1000.0, 1)
+        clean_model = model.strip().removeprefix("models/")
+        url = f"{GEMINI_MODELS_BASE_URL}/{clean_model}:generateContent"
+        return await self._post_http_json(
+            provider="gemini",
+            url=url,
+            headers=headers,
+            payload=payload,
+        )
+
+    async def test_connection(
+        self,
+        *,
+        provider_override: str | None = None,
+        model_override: str | None = None,
+    ) -> dict[str, Any]:
+        """Send a tiny 'reply with the word OK' probe and report full sanitized diagnostics."""
+        if provider_override in ("gemini", "anthropic"):
+            active_provider: Literal["gemini", "anthropic"] = provider_override  # type: ignore[assignment]
+        elif provider_override == "auto":
+            active_provider = "gemini" if _sanitize_api_key(self._settings.gemini_api_key) else "anthropic"
+        else:
+            active_provider = self._resolve_provider()
+
+        if model_override and model_override.strip():
+            eff_model = model_override.strip()
+        else:
+            eff_model = self._active_model_for_provider(active_provider)
+
+        raw_key = (
+            _sanitize_api_key(self._settings.gemini_api_key)
+            if active_provider == "gemini"
+            else _sanitize_api_key(self._settings.anthropic_api_key)
+        )
+        env_var = "GEMINI_API_KEY" if active_provider == "gemini" else "ANTHROPIC_API_KEY"
+        if not raw_key:
+            msg = f"{env_var} is not configured on server."
+            res = {
+                "ok": False,
+                "provider": active_provider,
+                "model": eff_model,
+                "http_status": None,
+                "category": "NO_API_KEY",
+                "message": msg,
+                "reply_preview": "",
+                "latency_ms": 0.0,
+                "error": {"code": None, "status": "NO_API_KEY", "message": msg, "details": None},
+                "sanitized_request": None,
+            }
+            await self._persist_test_audit(eff_model=eff_model, status="NO_API_KEY", message=msg, prompt_obj={}, response_obj=res, latency_ms=0.0)
+            return res
+
+        if active_provider == "gemini":
+            payload: dict[str, Any] = {
+                "contents": [{"role": "user", "parts": [{"text": "Reply with the word OK."}]}],
+                "generationConfig": {"temperature": 0.0, "maxOutputTokens": 32},
+            }
+            url = f"{GEMINI_MODELS_BASE_URL}/{eff_model.removeprefix('models/')}:generateContent"
+            sanitized_req = _sanitize_request_for_log(
+                url,
+                {"x-goog-api-key": raw_key, "Content-Type": "application/json"},
+                payload,
+            )
+        else:
+            payload = {
+                "model": eff_model,
+                "max_tokens": 32,
+                "messages": [{"role": "user", "content": [{"type": "text", "text": "Reply with the word OK."}]}],
+            }
+            sanitized_req = _sanitize_request_for_log(
+                ANTHROPIC_MESSAGES_URL,
+                {
+                    "x-api-key": raw_key,
+                    "anthropic-version": ANTHROPIC_VERSION,
+                    "content-type": "application/json",
+                },
+                payload,
+            )
+
+        try:
+            if active_provider == "gemini":
+                data, latency_ms = await self._post_gemini(eff_model, payload)
+                cands = data.get("candidates") or []
+                parts_out = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+                reply_text = " ".join(str(p.get("text", "")) for p in parts_out if isinstance(p, dict)).strip()
+            else:
+                data, latency_ms = await self._post_anthropic(payload)
+                text_parts = [
+                    b.get("text", "")
+                    for b in (data.get("content") or [])
+                    if isinstance(b, dict) and b.get("type") == "text"
+                ]
+                reply_text = " ".join(text_parts).strip()
+
+            res = {
+                "ok": True,
+                "provider": active_provider,
+                "model": eff_model,
+                "http_status": 200,
+                "category": "OK",
+                "message": f"Connected to {active_provider.upper()} ({eff_model}) cleanly.",
+                "reply_preview": reply_text[:120],
+                "latency_ms": latency_ms,
+                "error": None,
+                "sanitized_request": sanitized_req,
+            }
+            await self._persist_test_audit(
+                eff_model=eff_model,
+                status="OK",
+                message=None,
+                prompt_obj=sanitized_req,
+                response_obj={"http_status": 200, "reply": reply_text[:200]},
+                latency_ms=latency_ms,
+            )
+            return res
+        except AiProviderHttpError as exc:
+            friendly_map = {
+                "INVALID_KEY": "Invalid or expired API key",
+                "MODEL_NOT_FOUND": "Model not found / unavailable for this API key",
+                "QUOTA_EXCEEDED": "Quota or rate limit exceeded (HTTP 429)",
+                "BAD_REQUEST": "Bad request rejected by provider",
+                "PROVIDER_ERROR": "Provider HTTP error",
+            }
+            label = friendly_map.get(exc.category, exc.category)
+            res = {
+                "ok": False,
+                "provider": active_provider,
+                "model": eff_model,
+                "http_status": exc.http_status,
+                "category": exc.category,
+                "message": f"{label}: {exc.error_message}",
+                "reply_preview": "",
+                "latency_ms": exc.latency_ms,
+                "error": {
+                    "code": exc.error_code,
+                    "status": exc.error_status,
+                    "message": exc.error_message,
+                    "details": exc.error_details,
+                    "raw_body": exc.raw_body,
+                },
+                "sanitized_request": exc.sanitized_request,
+            }
+            await self._persist_test_audit(
+                eff_model=eff_model,
+                status=exc.category,
+                message=exc.short_summary(),
+                prompt_obj=exc.sanitized_request,
+                response_obj=res["error"],
+                latency_ms=exc.latency_ms,
+            )
+            return res
+        except httpx.TimeoutException as exc:
+            msg = f"Timed out after {self.timeout_seconds}s: {exc}"
+            res = {
+                "ok": False,
+                "provider": active_provider,
+                "model": eff_model,
+                "http_status": None,
+                "category": "TIMEOUT",
+                "message": msg,
+                "reply_preview": "",
+                "latency_ms": 0.0,
+                "error": {"code": None, "status": "TIMEOUT", "message": msg, "details": None},
+                "sanitized_request": sanitized_req,
+            }
+            await self._persist_test_audit(
+                eff_model=eff_model,
+                status="TIMEOUT",
+                message=msg,
+                prompt_obj=sanitized_req,
+                response_obj=res["error"],
+                latency_ms=0.0,
+            )
+            return res
+        except Exception as exc:
+            msg = str(exc)
+            res = {
+                "ok": False,
+                "provider": active_provider,
+                "model": eff_model,
+                "http_status": None,
+                "category": "ERROR",
+                "message": msg,
+                "reply_preview": "",
+                "latency_ms": 0.0,
+                "error": {"code": None, "status": "ERROR", "message": msg, "details": None},
+                "sanitized_request": sanitized_req,
+            }
+            await self._persist_test_audit(
+                eff_model=eff_model,
+                status="ERROR",
+                message=msg,
+                prompt_obj=sanitized_req,
+                response_obj=res["error"],
+                latency_ms=0.0,
+            )
+            return res
+
+    async def _persist_test_audit(
+        self,
+        *,
+        eff_model: str,
+        status: str,
+        message: str | None,
+        prompt_obj: dict[str, Any],
+        response_obj: Any,
+        latency_ms: float,
+    ) -> None:
+        factory = get_session_factory()
+        async with factory() as session:
+            session.add(
+                AiAuditRecord(
+                    suggestion_id=None,
+                    symbol="CONNECTION_TEST",
+                    model=eff_model,
+                    trigger_type="TEST_CONNECTION",
+                    included_image=False,
+                    prompt_text=json.dumps(prompt_obj, default=str)[:8000],
+                    response_text=json.dumps(response_obj, default=str)[:8000],
+                    input_tokens=0,
+                    output_tokens=0,
+                    cost_usd=0.0,
+                    latency_ms=latency_ms,
+                    status=status,
+                    error_message=message,
+                )
+            )
+            await session.commit()
 
     def _find_option_context(self, symbol: str) -> dict[str, Any] | None:
         cache = getattr(self._options, "_last_chain_cache", {}) or {}
@@ -444,9 +884,9 @@ class AiAnalystService:
         active_provider = self._resolve_provider()
         eff_model = self._active_model_for_provider(active_provider)
         key_ok = (
-            bool(self._settings.gemini_api_key.strip())
+            bool(_sanitize_api_key(self._settings.gemini_api_key))
             if active_provider == "gemini"
-            else bool(self._settings.anthropic_api_key.strip())
+            else bool(_sanitize_api_key(self._settings.anthropic_api_key))
         )
         if not key_ok:
             env_hint = "GEMINI_API_KEY" if active_provider == "gemini" else "ANTHROPIC_API_KEY"
@@ -458,6 +898,7 @@ class AiAnalystService:
                 status="NO_API_KEY",
                 reason=f"AI unavailable ({env_hint} not configured on server)",
                 snapshot=snapshot,
+                eff_model=eff_model,
             )
 
         while self._call_timestamps and (now_mono - self._call_timestamps[0]) > 60.0:
@@ -471,6 +912,7 @@ class AiAnalystService:
                 status="RATE_LIMITED",
                 reason=f"AI unavailable (rate limit {self.max_calls_per_minute}/min reached)",
                 snapshot=snapshot,
+                eff_model=eff_model,
             )
         if self._daily_calls >= self.daily_call_limit:
             return await self._unavailable_fallback(
@@ -481,6 +923,7 @@ class AiAnalystService:
                 status="CALL_LIMITED",
                 reason=f"AI unavailable (daily call limit {self.daily_call_limit} reached)",
                 snapshot=snapshot,
+                eff_model=eff_model,
             )
         if self._daily_cost_usd >= self.daily_cost_limit_usd:
             return await self._unavailable_fallback(
@@ -491,6 +934,7 @@ class AiAnalystService:
                 status="COST_LIMITED",
                 reason=f"AI unavailable (daily cost limit ${self.daily_cost_limit_usd:.2f} reached)",
                 snapshot=snapshot,
+                eff_model=eff_model,
             )
 
         # 4. Build provider request (compact JSON text + optional chart image)
@@ -502,8 +946,9 @@ class AiAnalystService:
             if b64:
                 used_image = True
 
+        schema_keys_hint = ", ".join(AI_OUTPUT_JSON_SCHEMA["required"])
         user_instruction = (
-            "Analyze this structured Sahi market snapshot and return ONLY JSON matching the schema.\n"
+            f"Analyze this structured Sahi market snapshot and return ONLY valid JSON with keys: {schema_keys_hint}.\n"
             f"MARKET_SNAPSHOT={snapshot_prompt}"
         )
 
@@ -511,21 +956,38 @@ class AiAnalystService:
         try:
             if active_provider == "gemini":
                 gem_parts: list[dict[str, Any]] = []
-                if used_image:
+                if used_image and b64:
                     gem_parts.append({"inlineData": {"mimeType": "image/png", "data": b64}})
-                gem_parts.append({"text": user_instruction})
+                if user_instruction.strip():
+                    gem_parts.append({"text": user_instruction})
                 gem_payload: dict[str, Any] = {
                     "systemInstruction": {"parts": [{"text": AI_SYSTEM_PROMPT}]},
                     "contents": [{"role": "user", "parts": gem_parts}],
                     "generationConfig": {
                         "responseMimeType": "application/json",
-                        "responseSchema": GEMINI_RESPONSE_SCHEMA,
+                        "responseSchema": to_gemini_schema(AI_OUTPUT_JSON_SCHEMA),
                     },
                 }
-                raw_resp, latency_ms = await self._post_gemini(eff_model, gem_payload)
+                try:
+                    raw_resp, latency_ms = await self._post_gemini(eff_model, gem_payload)
+                except AiProviderHttpError as gem_exc:
+                    # Fallback cleanly to responseMimeType=application/json without responseSchema if Gemini returns 400
+                    if gem_exc.http_status == 400 and gem_exc.category == "BAD_REQUEST":
+                        logger.info(
+                            "Retrying Gemini %s without responseSchema after HTTP 400: %s",
+                            eff_model,
+                            gem_exc.error_message,
+                        )
+                        fallback_payload = {
+                            **gem_payload,
+                            "generationConfig": {"responseMimeType": "application/json"},
+                        }
+                        raw_resp, latency_ms = await self._post_gemini(eff_model, fallback_payload)
+                    else:
+                        raise
             else:
                 content_blocks: list[dict[str, Any]] = []
-                if used_image:
+                if used_image and b64:
                     content_blocks.append(
                         {
                             "type": "image",
@@ -553,6 +1015,24 @@ class AiAnalystService:
                 reason=f"AI unavailable (request timed out after {self.timeout_seconds}s: {exc})",
                 snapshot=snapshot,
                 prompt_text=snapshot_prompt,
+                eff_model=eff_model,
+                included_image=used_image,
+            )
+        except AiProviderHttpError as exc:
+            err_dict = exc.to_dict()
+            return await self._unavailable_fallback(
+                symbol=symbol,
+                instrument_id=instrument_id,
+                timeframe=timeframe,
+                trigger_type=trigger_type,
+                status=exc.category,
+                reason=exc.short_summary(),
+                snapshot=snapshot,
+                prompt_text=json.dumps(exc.sanitized_request, indent=2, default=str),
+                response_text=json.dumps(exc.raw_body, indent=2, default=str),
+                latency_ms=exc.latency_ms,
+                eff_model=eff_model,
+                error_detail=err_dict,
                 included_image=used_image,
             )
         except Exception as exc:
@@ -565,6 +1045,7 @@ class AiAnalystService:
                 reason=f"AI unavailable ({exc})",
                 snapshot=snapshot,
                 prompt_text=snapshot_prompt,
+                eff_model=eff_model,
                 included_image=used_image,
             )
 
@@ -606,6 +1087,7 @@ class AiAnalystService:
                 out_tok=out_tok,
                 cost_usd=cost_usd,
                 latency_ms=latency_ms,
+                eff_model=eff_model,
                 included_image=used_image,
             )
 
@@ -721,15 +1203,18 @@ class AiAnalystService:
         out_tok: int = 0,
         cost_usd: float = 0.0,
         latency_ms: float = 0.0,
+        eff_model: str | None = None,
+        error_detail: dict[str, Any] | None = None,
         included_image: bool = False,
     ) -> dict[str, Any]:
+        used_model = eff_model or self.model
         factory = get_session_factory()
         async with factory() as session:
             session.add(
                 AiAuditRecord(
                     suggestion_id=None,
                     symbol=symbol,
-                    model=self.model,
+                    model=used_model,
                     trigger_type=trigger_type,
                     included_image=included_image,
                     prompt_text=prompt_text[:8000],
@@ -748,10 +1233,12 @@ class AiAnalystService:
             "available": False,
             "error": "AI unavailable",
             "detail": reason,
+            "error_detail": error_detail,
             "status": status,
             "symbol": symbol,
             "instrument_id": instrument_id,
             "timeframe": timeframe,
+            "model": used_model,
             "current_ltp": (snapshot.get("price") or {}).get("current_ltp", 0.0),
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
@@ -1042,8 +1529,8 @@ class AiAnalystService:
                 "model": r.model,
                 "trigger_type": r.trigger_type,
                 "included_image": r.included_image,
-                "prompt_preview": r.prompt_text[:300],
-                "response_preview": r.response_text[:400],
+                "prompt_preview": r.prompt_text[:1500],
+                "response_preview": r.response_text[:2000],
                 "input_tokens": r.input_tokens,
                 "output_tokens": r.output_tokens,
                 "cost_usd": r.cost_usd,

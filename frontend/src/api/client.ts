@@ -30,6 +30,7 @@ import type {
   StrategyStateSnapshot,
   AiAnalystConfig,
   AiAnalystSuggestion,
+  AiTestConnectionResult,
 } from "../types/trading";
 
 export class ApiError extends Error {
@@ -545,6 +546,12 @@ export const api = {
     request<{ ok: boolean } & AiAnalystConfig>("/api/ai/config", {
       method: "PUT",
       body: JSON.stringify(body),
+    }),
+
+  testAiConnection: (body?: { provider?: string; model?: string }) =>
+    request<AiTestConnectionResult>("/api/ai/test-connection", {
+      method: "POST",
+      body: JSON.stringify(body ?? {}),
     }),
 
   analyzeAi: (body: {

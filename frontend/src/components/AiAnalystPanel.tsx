@@ -77,7 +77,7 @@ export function AiAnalystPanel() {
         addToast({
           type: "warning",
           title: "AI Unavailable",
-          message: res.detail || res.error || "Unable to reach Anthropic API.",
+          message: res.detail || res.error || "Unable to reach AI provider.",
         });
       }
     } catch (err) {
@@ -192,15 +192,29 @@ export function AiAnalystPanel() {
 
             {!current ? (
               <div className="rounded border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-500 dark:border-[#1E222D] dark:bg-[#0B0E14]">
-                Click <strong>Analyze now</strong> for {activeSymbol.symbol} ({activeTimeframe}) to evaluate structured OHLCV, EMA/RSI/VWAP/ADX/ATR, PDH/PDL, ORB, S/R, and market regime via Claude.
+                Click <strong>Analyze now</strong> for {activeSymbol.symbol} ({activeTimeframe}) to evaluate structured OHLCV, EMA/RSI/VWAP/ADX/ATR, PDH/PDL, ORB, S/R, and market regime via AI Analyst.
               </div>
             ) : !current.available ? (
-              <div className="space-y-1 rounded border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-600 dark:text-amber-300">
-                <div className="flex items-center gap-1.5 font-bold">
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  {current.error || "AI unavailable"}
+              <div className="space-y-1.5 rounded border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-600 dark:text-amber-300">
+                <div className="flex items-center justify-between gap-1.5 font-bold">
+                  <span className="flex items-center gap-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    {current.error || "AI unavailable"}
+                    {current.status ? ` (${current.status})` : ""}
+                  </span>
+                  {current.model && <span className="font-mono text-[10px] opacity-80">{current.model}</span>}
                 </div>
-                {current.detail && <div className="opacity-90">{current.detail}</div>}
+                {current.detail && <div className="opacity-95 break-words">{current.detail}</div>}
+                {current.error_detail?.error && (
+                  <details className="pt-0.5">
+                    <summary className="cursor-pointer text-[10px] font-semibold">
+                      Provider error &amp; sanitized request details
+                    </summary>
+                    <pre className="mt-1 max-h-40 overflow-auto rounded bg-black/25 p-1.5 font-mono text-[9px] whitespace-pre-wrap">
+                      {JSON.stringify(current.error_detail, null, 2)}
+                    </pre>
+                  </details>
+                )}
               </div>
             ) : (
               <div className="space-y-2">
@@ -406,7 +420,7 @@ export function AiAnalystPanel() {
               >
                 <div className="flex justify-between font-bold">
                   <span>
-                    {String(log.symbol)} ({String(log.trigger_type)})
+                    {String(log.symbol)} ({String(log.trigger_type)} · {String(log.model)})
                   </span>
                   <span className={log.status === "OK" ? "text-emerald-500" : "text-amber-500"}>
                     {String(log.status)} · ${Number(log.cost_usd || 0).toFixed(4)} ·{" "}
@@ -414,7 +428,18 @@ export function AiAnalystPanel() {
                   </span>
                 </div>
                 {Boolean(log.error_message) && (
-                  <div className="text-amber-500">{String(log.error_message)}</div>
+                  <div className="mt-0.5 break-words text-amber-500">{String(log.error_message)}</div>
+                )}
+                {log.status !== "OK" && Boolean(log.response_preview) && (
+                  <details className="mt-1">
+                    <summary className="cursor-pointer text-[9px] text-slate-400">
+                      Response body / sanitized request
+                    </summary>
+                    <pre className="mt-1 max-h-36 overflow-auto rounded bg-black/25 p-1 text-[9px] whitespace-pre-wrap text-slate-300">
+                      {String(log.response_preview)}
+                      {log.prompt_preview ? `\n\n--- Sanitized Request ---\n${String(log.prompt_preview)}` : ""}
+                    </pre>
+                  </details>
                 )}
               </div>
             ))

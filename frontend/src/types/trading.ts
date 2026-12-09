@@ -529,10 +529,46 @@ export interface PendingTradeApproval {
   order_ids?: string[];
 }
 
+export interface AiProviderErrorDetail {
+  provider?: string;
+  http_status?: number;
+  category?: string;
+  error?: {
+    code?: number | string | null;
+    status?: string;
+    message?: string;
+    details?: unknown;
+    raw_body?: unknown;
+  };
+  raw_body?: unknown;
+  sanitized_request?: Record<string, unknown> | null;
+}
+
+export interface AiTestConnectionResult {
+  ok: boolean;
+  provider: string;
+  model: string;
+  http_status: number | null;
+  category: string;
+  message: string;
+  reply_preview: string;
+  latency_ms: number;
+  error: {
+    code?: number | string | null;
+    status?: string;
+    message?: string;
+    details?: unknown;
+    raw_body?: unknown;
+  } | null;
+  sanitized_request: Record<string, unknown> | null;
+}
+
 export interface AiAnalystSuggestion {
   available: boolean;
   error?: string;
   detail?: string;
+  error_detail?: AiProviderErrorDetail | null;
+  status?: string;
   cached?: boolean;
   suggestion_id?: string;
   symbol: string;

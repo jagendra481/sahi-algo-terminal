@@ -6,6 +6,19 @@ Maintained in **stabilization mode**. All fixed items include root cause, resolu
 
 ## Fixed Bugs
 
+### [BUG-007] AI Analyst Gemini Provider Failed With Hidden Error Details (`Client error ... Bad Request/Not Found`)
+- **Reported Symptom**: Running AI Analyst with provider `gemini` failed with a generic raw httpx error (`Client error '400 Bad Request' for url https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent` or `404 Not Found`), hiding Google's actual JSON error body (`error.code`, `error.status`, `error.message`, `error.details`).
+- **Root Cause**:
+  1. `_post_gemini` / `_post_anthropic` in `backend/app/services/ai_analyst_service.py` called `resp.raise_for_status()`, discarding the provider's JSON error body and logging only httpx's summary string.
+  2. Default `gemini_model` was set to `gemini-2.5-flash`, which returns `404 NOT_FOUND` for new keys (`"This model models/gemini-2.5-flash is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite..."`).
+  3. Default `ai_timeout_seconds` (`20.0`) could also timeout during structured `responseSchema` decode on Gemini 3.5 thinking models.
+- **Fix**:
+  - Added unified `_post_http_json()` error parser (`AiProviderHttpError`) capturing full HTTP status, classified category (`INVALID_KEY`, `MODEL_NOT_FOUND`, `QUOTA_EXCEEDED`, `BAD_REQUEST`, `PROVIDER_ERROR`), `error.code`, `error.status`, `error.message`, `error.details`, full raw JSON body, and masked/shortened `sanitized_request` (API key stripped/masked, NEVER logged raw).
+  - Updated default `gemini_model` to `gemini-3.5-flash-lite` (with `gemini-3.5-flash`, `gemini-flash-latest`, `gemini-pro-latest` in model selector) and bumped default `ai_timeout_seconds` to `30.0`.
+  - Added `to_gemini_schema()` converter stripping unsupported JSON Schema keywords (`additionalProperties`, `$schema`, `$ref`, `$defs`, `oneOf`, `minimum`, `maximum`, `maxItems`) + automatic one-shot fallback to `responseMimeType="application/json"` without `responseSchema` if Gemini rejects a schema with HTTP `400`, while validating strict `AiStructuredOutput` on the backend.
+  - Added `POST /api/ai/test-connection` (`"Reply with the word OK."` probe) and **Test Connection** button + expandable provider error/sanitized request viewer in Settings and the AI Analyst panel & Audit tab.
+- **Tested By**: `tests/test_phase13_ai_analyst.py` (`61 passed` across full suite), live `test_connection()` calls, & `npm.cmd run build`.
+
 ### [BUG-006] Go-Live Blocker: Exits Were Software-Only Without Automatic Broker-Side SL / OCO
 - **Reported Symptom**: Go-Live checklist showed `"SL placed at broker automatically after every entry"` red because exits only existed in `StrategyRunner._check_exits()` in memory — if the backend restarted or the tick stream stalled, open LIVE positions had no exchange-resting SL.
 - **Root Cause**: Sahi OMS exposes single-leg orders (`LMT`, `MKT`, `SL-LMT`, `SL-MKT` — no native bracket/cover/OCO), and `OrderManager` / `StrategyRunner` did not persist bracket state or automatically place, resize, trail-modify, OCO-cancel, or recover broker-side SL/Target orders.

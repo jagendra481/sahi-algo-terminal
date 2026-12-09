@@ -19,9 +19,13 @@ from app.models.database import create_all_tables, dispose_db, get_session_facto
 from app.models.tables import Instrument, Strategy
 from app.risk.engine import RiskEngine
 from app.services.ai_analyst_service import (
+    AI_OUTPUT_JSON_SCHEMA,
+    GEMINI_RESPONSE_SCHEMA,
     AiAnalystService,
+    AiProviderHttpError,
     AiStructuredOutput,
     run_sanity_checks,
+    to_gemini_schema,
 )
 from app.services.ai_analyst_snapshot import build_market_snapshot
 from app.services.alert_service import AlertService
@@ -489,5 +493,212 @@ async def test_gemini_provider_request_and_response_parsing(tmp_path, monkeypatc
         sent_parts = ai._post_gemini.call_args.args[1]["contents"][0]["parts"]
         assert "inlineData" in sent_parts[0]
         assert auth.live_unlocked is False
+    finally:
+        await dispose_db()
+
+
+def test_to_gemini_schema_strips_unsupported_keywords() -> None:
+    converted = to_gemini_schema(
+        {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$defs": {"ignored": {"type": "string"}},
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "confidence": {"type": "integer", "minimum": 0, "maximum": 100},
+                "targets": {"type": "array", "items": {"type": "number"}, "maxItems": 4},
+                "action": {"type": "string", "enum": ["BUY", "SELL", "NO_TRADE"]},
+            },
+            "required": ["confidence", "targets", "action", "nonexistent"],
+        }
+    )
+    assert converted["type"] == "OBJECT"
+    assert "additionalProperties" not in converted
+    assert "$schema" not in converted
+    assert "$defs" not in converted
+    assert converted["properties"]["confidence"] == {"type": "INTEGER"}
+    assert converted["properties"]["targets"] == {"type": "ARRAY", "items": {"type": "NUMBER"}}
+    assert converted["required"] == ["confidence", "targets", "action"]
+    assert "additionalProperties" not in GEMINI_RESPONSE_SCHEMA
+    assert set(GEMINI_RESPONSE_SCHEMA["required"]) == set(AI_OUTPUT_JSON_SCHEMA["required"])
+
+
+@pytest.mark.asyncio
+async def test_gemini_http_error_diagnostics_and_test_connection_cases(tmp_path, monkeypatch) -> None:
+    ltp, _, _, _, _, _, _, ai, _ = await _build_ai_stack(tmp_path, monkeypatch, "aigem_http.db")
+    secret_key = "AQ.SECRET_TEST_TOKEN_DO_NOT_LEAK_999"
+    try:
+        ai._settings.gemini_api_key = f"  \n\"{secret_key}\"  "
+        ai.update_config({"provider": "gemini", "model": "gemini-3.5-flash-lite"})
+
+        def _make_resp(status: int, body: dict) -> httpx.Response:
+            req = httpx.Request("POST", "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
+            return httpx.Response(status_code=status, json=body, request=req)
+
+        # 1. Success ("OK")
+        async def _post_ok(self, url, headers=None, json=None, **kwargs):  # noqa: ARG001
+            assert headers["x-goog-api-key"] == secret_key  # whitespace/quotes stripped cleanly
+            return _make_resp(
+                200,
+                {"candidates": [{"content": {"parts": [{"text": "OK"}]}}]},
+            )
+
+        monkeypatch.setattr(httpx.AsyncClient, "post", _post_ok)
+        ok_res = await ai.test_connection()
+        assert ok_res["ok"] is True
+        assert ok_res["http_status"] == 200
+        assert ok_res["category"] == "OK"
+        assert ok_res["reply_preview"] == "OK"
+        assert secret_key not in json.dumps(ok_res)
+        assert ok_res["sanitized_request"]["headers"]["x-goog-api-key"] == "AQ.S..._999"
+
+        # 2. Invalid key (400 API_KEY_INVALID)
+        async def _post_bad_key(self, url, headers=None, json=None, **kwargs):  # noqa: ARG001
+            return _make_resp(
+                400,
+                {
+                    "error": {
+                        "code": 400,
+                        "message": "API key not valid. Please pass a valid API key.",
+                        "status": "INVALID_ARGUMENT",
+                        "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "API_KEY_INVALID"}],
+                    }
+                },
+            )
+
+        monkeypatch.setattr(httpx.AsyncClient, "post", _post_bad_key)
+        inv_res = await ai.test_connection()
+        assert inv_res["ok"] is False
+        assert inv_res["http_status"] == 400
+        assert inv_res["category"] == "INVALID_KEY"
+        assert "API key not valid" in inv_res["error"]["message"]
+        assert inv_res["error"]["details"][0]["reason"] == "API_KEY_INVALID"
+        assert secret_key not in json.dumps(inv_res)
+
+        # 3. 429 quota exceeded (RESOURCE_EXHAUSTED)
+        async def _post_429(self, url, headers=None, json=None, **kwargs):  # noqa: ARG001
+            return _make_resp(
+                429,
+                {
+                    "error": {
+                        "code": 429,
+                        "message": "You exceeded your current quota, please check your plan and billing details.",
+                        "status": "RESOURCE_EXHAUSTED",
+                    }
+                },
+            )
+
+        monkeypatch.setattr(httpx.AsyncClient, "post", _post_429)
+        q_res = await ai.test_connection()
+        assert q_res["ok"] is False
+        assert q_res["http_status"] == 429
+        assert q_res["category"] == "QUOTA_EXCEEDED"
+        assert q_res["error"]["status"] == "RESOURCE_EXHAUSTED"
+
+        # 4. 404 model not found (NOT_FOUND) + verify Audit log stores sanitized details cleanly
+        async def _post_404(self, url, headers=None, json=None, **kwargs):  # noqa: ARG001
+            return _make_resp(
+                404,
+                {
+                    "error": {
+                        "code": 404,
+                        "message": "This model models/gemini-2.5-flash is no longer available to new users.",
+                        "status": "NOT_FOUND",
+                    }
+                },
+            )
+
+        monkeypatch.setattr(httpx.AsyncClient, "post", _post_404)
+        nf_res = await ai.test_connection(model_override="gemini-2.5-flash")
+        assert nf_res["ok"] is False
+        assert nf_res["http_status"] == 404
+        assert nf_res["category"] == "MODEL_NOT_FOUND"
+        assert "no longer available" in nf_res["message"]
+
+        # 5. 400 schema error on analyze -> first captures 400, auto-retries without responseSchema -> succeeds!
+        call_payloads: list[dict] = []
+
+        async def _post_schema_fallback(self, url, headers=None, json=None, **kwargs):  # noqa: ARG001
+            call_payloads.append(json or {})
+            if "responseSchema" in ((json or {}).get("generationConfig") or {}):
+                return _make_resp(
+                    400,
+                    {
+                        "error": {
+                            "code": 400,
+                            "message": "Invalid JSON payload received. Unknown name \"additionalProperties\" at 'generation_config.response_schema'",
+                            "status": "INVALID_ARGUMENT",
+                        }
+                    },
+                )
+            return _make_resp(
+                200,
+                {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": __import__("json").dumps(
+                                            {
+                                                "action": "NO_TRADE",
+                                                "confidence": 40,
+                                                "entry_price": 0.0,
+                                                "entry_low": 0.0,
+                                                "entry_high": 0.0,
+                                                "stop_loss": 0.0,
+                                                "targets": [],
+                                                "risk_reward": 0.0,
+                                                "key_reasons": ["Choppy range"],
+                                                "invalidation": "Break above high",
+                                                "regime_comment": "SIDEWAYS",
+                                            }
+                                        )
+                                    }
+                                ]
+                            }
+                        }
+                    ],
+                    "usageMetadata": {"promptTokenCount": 500, "candidatesTokenCount": 80},
+                },
+            )
+
+        monkeypatch.setattr(httpx.AsyncClient, "post", _post_schema_fallback)
+        fb_res = await ai.analyze(instrument_id=12027, symbol="RELIANCE", timeframe="5m", force_refresh=True)
+        assert fb_res["available"] is True
+        assert fb_res["action"] == "NO_TRADE"
+        assert len(call_payloads) == 2
+        assert "responseSchema" in call_payloads[0]["generationConfig"]
+        assert "responseSchema" not in call_payloads[1]["generationConfig"]
+
+        # 6. Persistent 400 schema error on analyze exposes full Google body & sanitized request in Audit tab + response
+        async def _post_persistent_400(self, url, headers=None, json=None, **kwargs):  # noqa: ARG001
+            return _make_resp(
+                400,
+                {
+                    "error": {
+                        "code": 400,
+                        "message": "Request contains an invalid argument.",
+                        "status": "INVALID_ARGUMENT",
+                        "details": [{"field": "contents"}],
+                    }
+                },
+            )
+
+        monkeypatch.setattr(httpx.AsyncClient, "post", _post_persistent_400)
+        err_res = await ai.analyze(instrument_id=12027, symbol="RELIANCE", timeframe="5m", force_refresh=True)
+        assert err_res["available"] is False
+        assert err_res["status"] == "BAD_REQUEST"
+        assert "Request contains an invalid argument." in err_res["detail"]
+        assert err_res["error_detail"]["http_status"] == 400
+        assert err_res["error_detail"]["error"]["status"] == "INVALID_ARGUMENT"
+        assert secret_key not in json.dumps(err_res)
+
+        audits = await ai.get_audit_logs(limit=10)
+        latest_audit = audits[0]
+        assert latest_audit["status"] == "BAD_REQUEST"
+        assert "Request contains an invalid argument." in latest_audit["response_preview"]
+        assert "AQ.S..._999" in latest_audit["prompt_preview"]
+        assert secret_key not in json.dumps(audits)
     finally:
         await dispose_db()

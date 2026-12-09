@@ -75,10 +75,10 @@ class Settings(BaseSettings):
     # AI Analyst (Gemini & Anthropic Claude backend-only; never places orders automatically)
     ai_provider: Literal["auto", "gemini", "anthropic"] = "auto"
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-sonnet-5-5"
-    ai_timeout_seconds: float = 20.0
+    ai_timeout_seconds: float = 30.0
     ai_max_calls_per_minute: int = 6
     ai_daily_call_limit: int = 100
     ai_daily_cost_limit_usd: float = 2.0

@@ -2,6 +2,11 @@
 
 ## [Unreleased - Stabilization Mode]
 
+### Fixed — Gemini AI Provider Error Diagnostics, Schema Conversion & Test Connection
+- **Sanitized Error Extraction (`AiProviderHttpError`, `_post_http_json`)**: Replaced `resp.raise_for_status()` so full Gemini/Anthropic JSON error payloads (`error.code`, `error.status`, `error.message`, `error.details`), HTTP status, classification (`INVALID_KEY`, `MODEL_NOT_FOUND`, `QUOTA_EXCEEDED`, `BAD_REQUEST`, `PROVIDER_ERROR`), and shortened requests with trimmed & masked API keys are logged, stored in `AiAuditRecord`, and returned to UI.
+- **Gemini 3.5 Compatibility & Schema Fallback**: Updated default `gemini_model` to `gemini-3.5-flash-lite` (replacing deprecated `gemini-2.5-flash`), bumped `ai_timeout_seconds` to `30.0`, added `to_gemini_schema()` (stripping `additionalProperties`, `$ref`, `$defs`, `minimum`, `maximum`, `maxItems`), and added automatic fallback to `responseMimeType="application/json"` on HTTP `400 BAD_REQUEST` schema rejections.
+- **Test Connection (`POST /api/ai/test-connection`)**: Added backend tiny `"OK"` probe + **Test Connection** UI button & error inspector in `SettingsPage`, `AiAnalystPanel`, and Audit tab (`61 passed` + `npm.cmd run build`).
+
 ### Added — AI Analyst Module (Backend Anthropic Claude, Sanity Checks, Second Opinion & R-Multiple Tracker)
 - **Structured Market Snapshot (`ai_analyst_snapshot.py`)**: Builds compact JSON snapshots (`~100` OHLCV candles, EMA 9/21, RSI 14, VWAP, Supertrend, ATR 14, ADX 14, Bollinger Bands, PDH/PDL/PDC, Today O/H/L, ORB 15m/30m, nearest S/R, option spot trend/ATM premiums/OI/PCR/IV, open position/SL, and market regime), plus optional chart `<canvas>` screenshot toggle.
 - **Backend-Only Anthropic Messages Integration (`ai_analyst_service.py`, `api/ai_analyst.py`)**:

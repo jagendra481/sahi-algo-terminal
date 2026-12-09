@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Bell, Download, Globe, Plus, RefreshCw, Save } from "lucide-react";
 import { api, ApiError } from "../api/client";
+import type { AiTestConnectionResult } from "../types/trading";
 import { LogConsole } from "../components/LogConsole";
 import { useTerminalStore } from "../store/useTerminalStore";
 
@@ -37,6 +38,8 @@ export function SettingsPage() {
     auto_on_strategy_signal: boolean;
   } | null>(null);
   const [savingAi, setSavingAi] = useState(false);
+  const [testingAi, setTestingAi] = useState(false);
+  const [aiTestResult, setAiTestResult] = useState<AiTestConnectionResult | null>(null);
 
   const handleResetPaper = async () => {
     setResettingPaper(true);
@@ -89,6 +92,31 @@ export function SettingsPage() {
       });
     } finally {
       setSavingAi(false);
+    }
+  };
+
+  const handleTestAiConnection = async () => {
+    if (!aiCfg) return;
+    setTestingAi(true);
+    try {
+      const res = await api.testAiConnection({
+        provider: aiCfg.provider ?? "auto",
+        model: aiCfg.model,
+      });
+      setAiTestResult(res);
+      addToast({
+        type: res.ok ? "success" : "error",
+        title: res.ok ? `AI Connected (${res.model})` : `AI Test Failed (${res.category})`,
+        message: res.ok ? `Reply: "${res.reply_preview}" (${res.latency_ms}ms)` : res.message,
+      });
+    } catch (err) {
+      addToast({
+        type: "error",
+        title: "AI Test Error",
+        message: err instanceof ApiError ? err.message : "Failed to test AI connection",
+      });
+    } finally {
+      setTestingAi(false);
     }
   };
 
@@ -316,15 +344,26 @@ export function SettingsPage() {
                 {aiCfg.daily_cost_usd.toFixed(4)} / ${aiCfg.daily_cost_limit_usd.toFixed(2)})
               </p>
             </div>
-            <button
-              type="button"
-              disabled={savingAi}
-              onClick={handleSaveAi}
-              className="flex items-center gap-1 rounded bg-purple-600 px-3 py-1.5 font-semibold text-white hover:bg-purple-500 disabled:opacity-50"
-            >
-              <Save className="h-3.5 w-3.5" />
-              {savingAi ? "Saving..." : "Save AI Config"}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={testingAi}
+                onClick={handleTestAiConnection}
+                className="flex items-center gap-1 rounded border border-purple-500/40 px-3 py-1.5 font-semibold text-purple-400 hover:bg-purple-500/10 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${testingAi ? "animate-spin" : ""}`} />
+                {testingAi ? "Testing..." : "Test Connection"}
+              </button>
+              <button
+                type="button"
+                disabled={savingAi}
+                onClick={handleSaveAi}
+                className="flex items-center gap-1 rounded bg-purple-600 px-3 py-1.5 font-semibold text-white hover:bg-purple-500 disabled:opacity-50"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {savingAi ? "Saving..." : "Save AI Config"}
+              </button>
+            </div>
           </div>
 
           <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-5">
@@ -413,6 +452,48 @@ export function SettingsPage() {
               Attach AI second opinion on strategy signals
             </label>
           </div>
+
+          {aiTestResult && (
+            <div
+              className={`mt-3 space-y-1.5 rounded border p-2.5 text-[11px] ${
+                aiTestResult.ok
+                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                  : "border-red-500/40 bg-red-500/10 text-red-300"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
+                <span>
+                  {aiTestResult.ok ? "SUCCESS" : aiTestResult.category} · HTTP {aiTestResult.http_status ?? "—"} ·{" "}
+                  {aiTestResult.provider.toUpperCase()} ({aiTestResult.model})
+                </span>
+                <span className="font-mono text-[10px]">{aiTestResult.latency_ms}ms</span>
+              </div>
+              <div>{aiTestResult.message}</div>
+              {aiTestResult.reply_preview && (
+                <div className="font-mono text-[10px]">Reply: {aiTestResult.reply_preview}</div>
+              )}
+              {aiTestResult.error && (
+                <details open={!aiTestResult.ok} className="pt-1">
+                  <summary className="cursor-pointer font-semibold text-[10px]">
+                    Provider Error Details (code={String(aiTestResult.error.code ?? "—")}, status={aiTestResult.error.status || "—"})
+                  </summary>
+                  <pre className="mt-1 max-h-48 overflow-auto rounded bg-black/30 p-2 font-mono text-[10px] whitespace-pre-wrap">
+                    {JSON.stringify(aiTestResult.error, null, 2)}
+                  </pre>
+                </details>
+              )}
+              {aiTestResult.sanitized_request && (
+                <details className="pt-0.5">
+                  <summary className="cursor-pointer font-semibold text-[10px]">
+                    Sanitized Request (API key masked)
+                  </summary>
+                  <pre className="mt-1 max-h-40 overflow-auto rounded bg-black/30 p-2 font-mono text-[10px] whitespace-pre-wrap">
+                    {JSON.stringify(aiTestResult.sanitized_request, null, 2)}
+                  </pre>
+                </details>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>
