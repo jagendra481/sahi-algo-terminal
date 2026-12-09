@@ -2,6 +2,16 @@
 
 ## [Unreleased - Stabilization Mode]
 
+### Added — User-Approved Strategy Execution & NO_TRADE Market-Regime Filter
+- **User-Approved Execution (`ApprovalService`, `TopBar`, `TradeApprovalModal`)**:
+  - Added 3 strategy placement modes (`OFF` / `APPROVE` / `AUTO`), defaulting to **`APPROVE`** (`AUTO` disabled unless explicitly confirmed via `confirm_auto=true` / confirmation dialog; **LIVE** remains locked).
+  - Pre-card Risk Engine checks run before queuing signals; confirmation cards display contract, side, lots + quantity, entry/SL/target, risk in ₹, R:R ratio, margin required, firing reasons, countdown timer, Web Audio chime toggle, and Telegram alerts.
+  - Supports **Approve**, **Modify** (`qty`, `sl_trigger_price`, `target_price`), and **Reject**, re-validating Risk Engine checks and price drift at approval time before routing through `OrderManager` + `ProtectiveOrderManager` and writing timestamped `AuditLog` + `StrategySignal` entries.
+- **`NO_TRADE` State & Market-Regime Filter (`regime.py`, `StrategyRunner`, `StrategyContext`, `BacktestEngine`)**:
+  - Strategies can emit `BUY`, `SELL`, or `NO_TRADE` (`ctx.no_trade(...)` / `ctx.check_regime(...)`) with human-readable reasons (`NO TRADE: sideways, ADX 14`, low volatility, wide spread, high-impact event day, close to expiry, outside IST window, daily loss limit).
+  - Classified `TRENDING` / `SIDEWAYS` / `VOLATILE` via ADX + ATR% + VWAP behaviour with editable thresholds in `StrategiesPage`, live per-strategy state & filter-block counts in `StrategySignalsPanel`, and **With Filters vs Without Filters** comparison in `BacktestPage`.
+  - Verified via `tests/test_phase12_approval_and_no_trade.py` (`54 passed` across full suite) & `npm.cmd run build`.
+
 ### Added / Fixed — Automatic Broker-Side Protective SL, Virtual OCO & Restart Recovery
 - **Broker-Side Protective SL & Virtual OCO (`ProtectiveOrderManager`)**:
   - Added `ProtectiveBracket` SQLite persistence (`tables.py`) and `ProtectiveSpec` (`broker/base.py`, `OrderManager`, `StrategyRunner`, `OrderTicketModal`).

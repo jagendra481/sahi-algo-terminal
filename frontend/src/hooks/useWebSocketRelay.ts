@@ -1,6 +1,35 @@
 import { useEffect } from "react";
 import { useTerminalStore } from "../store/useTerminalStore";
-import type { Candle, FeedHealth, Order, SessionStatus, Tick, Timeframe } from "../types/trading";
+import type {
+  Candle,
+  ExecutionConfig,
+  FeedHealth,
+  Order,
+  PendingTradeApproval,
+  SessionStatus,
+  StrategyStateSnapshot,
+  Tick,
+  Timeframe,
+} from "../types/trading";
+
+function playApprovalChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.value = 880;
+    gain.gain.value = 0.08;
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.16);
+  } catch {
+    // ignore audio permission issues
+  }
+}
 
 export function useWebSocketRelay(): void {
   const setSession = useTerminalStore((s) => s.setSession);
@@ -8,6 +37,9 @@ export function useWebSocketRelay(): void {
   const upsertTicksBatch = useTerminalStore((s) => s.upsertTicksBatch);
   const upsertOrder = useTerminalStore((s) => s.upsertOrder);
   const setLiveCandlesBatch = useTerminalStore((s) => s.setLiveCandlesBatch);
+  const setExecutionConfig = useTerminalStore((s) => s.setExecutionConfig);
+  const upsertApproval = useTerminalStore((s) => s.upsertApproval);
+  const upsertStrategyState = useTerminalStore((s) => s.upsertStrategyState);
   const pushLog = useTerminalStore((s) => s.pushLog);
   const addToast = useTerminalStore((s) => s.addToast);
 
@@ -74,6 +106,23 @@ export function useWebSocketRelay(): void {
               title: `Alert: ${msg.data.symbol} @ ₹${Number(msg.data.ltp ?? 0).toFixed(2)}`,
               message: `${msg.data.condition} ₹${msg.data.target_price} ${msg.data.note ?? ""}`,
             });
+          } else if (msg.type === "pending_approval") {
+            const apr = msg.data as PendingTradeApproval;
+            upsertApproval(apr);
+            if (useTerminalStore.getState().executionConfig.sound_enabled) {
+              playApprovalChime();
+            }
+            addToast({
+              type: "warning",
+              title: `Approve Trade: ${apr.txn_type} ${apr.qty} ${apr.symbol}`,
+              message: `@ ₹${apr.entry_price.toFixed(2)} | SL ₹${apr.sl_trigger_price.toFixed(2)} (${apr.remaining_seconds}s)`,
+            });
+          } else if (msg.type === "approval_updated") {
+            upsertApproval(msg.data as PendingTradeApproval);
+          } else if (msg.type === "execution_mode") {
+            setExecutionConfig(msg.data as ExecutionConfig);
+          } else if (msg.type === "strategy_state") {
+            upsertStrategyState(msg.data as StrategyStateSnapshot);
           } else if (msg.type === "log_event") {
             pushLog({
               id: `${msg.timestamp}-${Math.random().toString(36).slice(2, 6)}`,

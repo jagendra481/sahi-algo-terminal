@@ -534,6 +534,106 @@ export function StrategiesPage() {
                 />
               </div>
             </div>
+
+            {/* Market Regime & NO_TRADE Filter Thresholds */}
+            {(() => {
+              let parsedParams: Record<string, unknown> = {};
+              try {
+                parsedParams = JSON.parse(paramsText || "{}");
+              } catch {
+                parsedParams = {};
+              }
+              const rf = (parsedParams.regime_filter as Record<string, unknown>) || {};
+              const updateRf = (patch: Record<string, unknown>) => {
+                const next = {
+                  ...parsedParams,
+                  regime_filter: {
+                    enabled: true,
+                    adx_trend_min: 20,
+                    adx_sideways_max: 18,
+                    atr_pct_min: 0.05,
+                    atr_pct_max: 2.5,
+                    vwap_cross_max: 4,
+                    allowed_regimes: ["TRENDING"],
+                    ...rf,
+                    ...patch,
+                  },
+                };
+                setParamsText(JSON.stringify(next, null, 2));
+              };
+              return (
+                <div className="rounded border border-slate-200 bg-slate-50 p-2.5 text-[11px] dark:border-[#1E222D] dark:bg-[#0B0E14]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(rf.enabled)}
+                        onChange={(e) => updateRf({ enabled: e.target.checked })}
+                      />
+                      Market-Regime &amp; NO_TRADE Filter (ADX + ATR + VWAP)
+                    </label>
+                    <label className="flex items-center gap-1.5 text-slate-500">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(rf.event_day_block)}
+                        onChange={(e) => updateRf({ event_day_block: e.target.checked })}
+                      />
+                      High-Impact Event Day (NO TRADE)
+                    </label>
+                  </div>
+                  {Boolean(rf.enabled) && (
+                    <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
+                      <div>
+                        <label className="block text-[10px] text-slate-500">ADX Sideways &lt;</label>
+                        <input
+                          type="number"
+                          value={Number(rf.adx_sideways_max ?? 18)}
+                          onChange={(e) => updateRf({ adx_sideways_max: Number(e.target.value) })}
+                          className="w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono dark:border-[#1E222D] dark:bg-[#131722]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-slate-500">ADX Trend &ge;</label>
+                        <input
+                          type="number"
+                          value={Number(rf.adx_trend_min ?? 20)}
+                          onChange={(e) => updateRf({ adx_trend_min: Number(e.target.value) })}
+                          className="w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono dark:border-[#1E222D] dark:bg-[#131722]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-slate-500">Max ATR %</label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          value={Number(rf.atr_pct_max ?? 2.5)}
+                          onChange={(e) => updateRf({ atr_pct_max: Number(e.target.value) })}
+                          className="w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono dark:border-[#1E222D] dark:bg-[#131722]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-slate-500">Max VWAP Crosses</label>
+                        <input
+                          type="number"
+                          value={Number(rf.vwap_cross_max ?? 4)}
+                          onChange={(e) => updateRf({ vwap_cross_max: Number(e.target.value) })}
+                          className="w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono dark:border-[#1E222D] dark:bg-[#131722]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-slate-500">Min DTE Days</label>
+                        <input
+                          type="number"
+                          value={Number(rf.min_dte_days ?? 0)}
+                          onChange={(e) => updateRf({ min_dte_days: Number(e.target.value) })}
+                          className="w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono dark:border-[#1E222D] dark:bg-[#131722]"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         )}
 
@@ -543,9 +643,10 @@ export function StrategiesPage() {
               <thead className="border-b border-slate-200 text-[10px] uppercase text-slate-500 dark:border-[#1E222D] dark:text-slate-400">
                 <tr>
                   <th className="py-2">Symbol</th>
-                  <th>Side</th>
+                  <th>Decision</th>
                   <th className="text-right">Qty</th>
                   <th className="text-right">Price</th>
+                  <th>Status</th>
                   <th>Reason</th>
                   <th>Orders</th>
                 </tr>
@@ -553,7 +654,7 @@ export function StrategiesPage() {
               <tbody className="divide-y divide-slate-200 dark:divide-[#1E222D]">
                 {signals.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-6 text-center text-slate-500">
+                    <td colSpan={7} className="py-6 text-center text-slate-500">
                       No signals emitted yet.
                     </td>
                   </tr>
@@ -561,11 +662,16 @@ export function StrategiesPage() {
                   signals.map((sig) => (
                     <tr key={sig.signal_id}>
                       <td className="py-1.5 font-medium">{sig.symbol}</td>
-                      <td className={sig.txn_type === "B" ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}>
-                        {sig.txn_type}
+                      <td className={sig.status === "NO_TRADE" ? "text-amber-500 font-bold" : sig.txn_type === "B" ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}>
+                        {sig.status === "NO_TRADE" ? "NO TRADE" : sig.txn_type}
                       </td>
                       <td className="text-right font-mono">{sig.qty}</td>
                       <td className="text-right font-mono">₹{sig.price.toFixed(2)}</td>
+                      <td>
+                        <span className="rounded bg-slate-500/15 px-1.5 py-0.5 text-[10px] font-semibold">
+                          {sig.status}
+                        </span>
+                      </td>
                       <td className="text-slate-600 dark:text-slate-400">{sig.reason}</td>
                       <td className="font-mono text-[10px] text-slate-500 dark:text-slate-400">{sig.order_ids.join(", ")}</td>
                     </tr>

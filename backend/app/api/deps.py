@@ -11,6 +11,7 @@ from app.broker.rate_limiter import CentralRateLimiter
 from app.config import Settings
 from app.risk.engine import RiskEngine
 from app.services.alert_service import AlertService
+from app.services.approval_service import ApprovalService
 from app.services.auth_service import AuthService
 from app.services.candle_service import CandleService
 from app.services.event_bus import EventBus
@@ -43,6 +44,7 @@ class AppContainer:
     options_service: OptionsService
     multichart_service: MultiChartService
     strategy_runner: StrategyRunner
+    approval_service: ApprovalService
     risk_engine: RiskEngine
     alert_service: AlertService
     report_service: ReportService

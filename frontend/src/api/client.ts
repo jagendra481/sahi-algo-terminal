@@ -24,6 +24,10 @@ import type {
   Timeframe,
   Trade,
   WatchlistEntry,
+  ExecutionConfig,
+  ExecutionPlacementMode,
+  PendingTradeApproval,
+  StrategyStateSnapshot,
 } from "../types/trading";
 
 export class ApiError extends Error {
@@ -378,12 +382,75 @@ export const api = {
       method: "POST",
     }),
 
+  getExecutionMode: () =>
+    request<ExecutionConfig>("/api/strategies/execution-mode"),
+
+  setExecutionMode: (body: {
+    placement_mode?: ExecutionPlacementMode;
+    confirm_auto?: boolean;
+    signal_ttl_seconds?: number;
+    sound_enabled?: boolean;
+  }) =>
+    request<{ ok: boolean } & ExecutionConfig>("/api/strategies/execution-mode", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  getApprovals: (includeResolved = true) =>
+    request<{ approvals: PendingTradeApproval[]; config: ExecutionConfig }>(
+      `/api/strategies/approvals?include_resolved=${includeResolved}`
+    ),
+
+  approveSignal: (
+    approvalId: string,
+    body: {
+      qty?: number;
+      sl_trigger_price?: number;
+      target_price?: number;
+      confirm_price_drift?: boolean;
+    }
+  ) =>
+    request<{ ok: boolean; approval: PendingTradeApproval; order_ids: string[] }>(
+      `/api/strategies/approvals/${encodeURIComponent(approvalId)}/approve`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      }
+    ),
+
+  rejectSignal: (approvalId: string, reason = "Rejected by operator") =>
+    request<{ ok: boolean; approval: PendingTradeApproval }>(
+      `/api/strategies/approvals/${encodeURIComponent(approvalId)}/reject`,
+      {
+        method: "POST",
+        body: JSON.stringify({ reason }),
+      }
+    ),
+
+  getStrategyStates: () =>
+    request<{
+      states: StrategyStateSnapshot[];
+      recent_signals: (StrategySignalRecord & { strategy_id?: number })[];
+    }>("/api/strategies/states"),
+
   // Backtest & Optimizer
   runBacktest: (body: Record<string, unknown>) =>
     request<{
       metrics: Record<string, unknown>;
       trades: Record<string, unknown>[];
       equity_curve: { timestamp: number; equity: number; drawdown_pct: number }[];
+      filter_block_counts?: Record<string, number>;
+      comparison?: {
+        enabled: boolean;
+        with_filters: Record<string, unknown>;
+        without_filters: Record<string, unknown>;
+        filter_block_counts: Record<string, number>;
+        bars_blocked: number;
+        trades_blocked_by_filter: number;
+        net_return_diff_pct: number;
+        sharpe_diff: number;
+        drawdown_diff_pct: number;
+      };
     }>("/api/backtest/run", {
       method: "POST",
       body: JSON.stringify(body),

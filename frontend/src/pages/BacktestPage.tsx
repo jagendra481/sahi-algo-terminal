@@ -20,6 +20,17 @@ export function BacktestPage() {
     metrics: Record<string, unknown>;
     trades: Record<string, unknown>[];
     equity_curve: { timestamp: number; equity: number; drawdown_pct: number }[];
+    comparison?: {
+      enabled: boolean;
+      with_filters: Record<string, unknown>;
+      without_filters: Record<string, unknown>;
+      filter_block_counts: Record<string, number>;
+      bars_blocked: number;
+      trades_blocked_by_filter: number;
+      net_return_diff_pct: number;
+      sharpe_diff: number;
+      drawdown_diff_pct: number;
+    };
   } | null>(null);
 
   const [optResult, setOptResult] = useState<{
@@ -286,6 +297,41 @@ export function BacktestPage() {
               </div>
             ))}
           </div>
+
+          {result.comparison && (
+            <div className="rounded border border-blue-500/30 bg-white p-3 dark:bg-[#131722]">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-[11px] font-bold uppercase text-blue-500">
+                  Regime &amp; NO_TRADE Filter Impact (With Filters vs Without Filters)
+                </h4>
+                <span className="font-mono text-[11px] text-slate-500">
+                  Blocked {result.comparison.trades_blocked_by_filter} trades ({result.comparison.bars_blocked} bars)
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-3 font-mono text-[11px]">
+                <div className="rounded border border-slate-200 bg-slate-50 p-2 dark:border-[#1E222D] dark:bg-[#0B0E14]">
+                  <div className="text-[10px] uppercase text-slate-500">With Filters</div>
+                  <div>Return: <strong>{String(result.comparison.with_filters.total_return_pct)}%</strong></div>
+                  <div>Sharpe: <strong>{String(result.comparison.with_filters.sharpe_ratio)}</strong> · DD: {String(result.comparison.with_filters.max_drawdown_pct)}%</div>
+                  <div>Trades: {String(result.comparison.with_filters.total_trades)} · Win: {String(result.comparison.with_filters.win_rate_pct)}%</div>
+                </div>
+                <div className="rounded border border-slate-200 bg-slate-50 p-2 dark:border-[#1E222D] dark:bg-[#0B0E14]">
+                  <div className="text-[10px] uppercase text-slate-500">Without Filters (Raw Baseline)</div>
+                  <div>Return: <strong>{String(result.comparison.without_filters.total_return_pct)}%</strong></div>
+                  <div>Sharpe: <strong>{String(result.comparison.without_filters.sharpe_ratio)}</strong> · DD: {String(result.comparison.without_filters.max_drawdown_pct)}%</div>
+                  <div>Trades: {String(result.comparison.without_filters.total_trades)} · Win: {String(result.comparison.without_filters.win_rate_pct)}%</div>
+                </div>
+                <div className="rounded border border-slate-200 bg-slate-50 p-2 dark:border-[#1E222D] dark:bg-[#0B0E14]">
+                  <div className="text-[10px] uppercase text-slate-500">Delta (Filter Benefit)</div>
+                  <div className={result.comparison.net_return_diff_pct >= 0 ? "text-emerald-500 font-bold" : "text-amber-500 font-bold"}>
+                    Return Diff: {result.comparison.net_return_diff_pct >= 0 ? "+" : ""}{result.comparison.net_return_diff_pct}%
+                  </div>
+                  <div>Sharpe Diff: {result.comparison.sharpe_diff >= 0 ? "+" : ""}{result.comparison.sharpe_diff}</div>
+                  <div>DD Diff: {result.comparison.drawdown_diff_pct >= 0 ? "+" : ""}{result.comparison.drawdown_diff_pct}%</div>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
             <div className="rounded border border-slate-200 bg-white p-3 dark:border-[#1E222D] dark:bg-[#131722] lg:col-span-8">

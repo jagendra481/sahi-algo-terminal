@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
@@ -34,7 +34,13 @@ def test_parse_excludes_expired_contracts() -> None:
 
 
 @pytest.mark.asyncio
-async def test_smart_token_based_instrument_search_queries(tmp_path) -> None:
+async def test_smart_token_based_instrument_search_queries(tmp_path, monkeypatch) -> None:
+    class _FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 4, 10, 0, tzinfo=tz)
+
+    monkeypatch.setattr("app.services.instrument_service.datetime", _FrozenDateTime)
     db_path = (tmp_path / "search_test.db").as_posix()
     init_db_engine(f"sqlite+aiosqlite:///{db_path}")
     await create_all_tables()

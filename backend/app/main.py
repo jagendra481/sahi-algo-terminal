@@ -36,6 +36,7 @@ from app.logging_config import register_masked_secrets, setup_logging
 from app.models.database import create_all_tables, dispose_db, init_db_engine
 from app.risk.engine import RiskEngine
 from app.services.alert_service import AlertService
+from app.services.approval_service import ApprovalService
 from app.services.auth_service import IST, AuthService
 from app.services.candle_service import CandleService
 from app.services.event_bus import EventBus
@@ -99,6 +100,15 @@ async def lifespan(app: FastAPI):
     strategy_runner = StrategyRunner(candle_service, order_manager, event_bus, options_service=options_service)
     risk_engine = RiskEngine(settings, auth_service, marketdata_service, event_bus)
     alert_service = AlertService(settings, event_bus)
+    approval_service = ApprovalService(
+        order_manager=order_manager,
+        auth_service=auth_service,
+        marketdata_service=marketdata_service,
+        risk_engine=risk_engine,
+        alert_service=alert_service,
+        bus=event_bus,
+        default_mode="APPROVE",
+    )
     protective_manager = ProtectiveOrderManager(
         broker,
         paper_broker,
@@ -119,6 +129,8 @@ async def lifespan(app: FastAPI):
     order_manager.attach_risk_and_alerts(risk_engine, alert_service)
     order_manager.attach_protective_manager(protective_manager)
     strategy_runner.attach_protective_manager(protective_manager)
+    strategy_runner.attach_risk_engine(risk_engine)
+    strategy_runner.attach_approval_service(approval_service)
     protective_manager.attach_callbacks(
         portfolio_service=portfolio_service,
         strategy_sync_cb=strategy_runner.sync_bracket_exit,
@@ -192,6 +204,7 @@ async def lifespan(app: FastAPI):
         options_service=options_service,
         multichart_service=multichart_service,
         strategy_runner=strategy_runner,
+        approval_service=approval_service,
         risk_engine=risk_engine,
         alert_service=alert_service,
         report_service=report_service,

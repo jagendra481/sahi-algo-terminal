@@ -21,8 +21,9 @@ from app.models.tables import Strategy, StrategySignal
 from app.services.candle_service import CandleService, Timeframe
 from app.services.event_bus import EventBus
 from app.services.order_manager import OrderManager
-from app.strategy_engine.base import BaseStrategy, StrategyContext, StrategySignalEvent
+from app.strategy_engine.base import BaseStrategy, NoTradeDecision, StrategyContext, StrategySignalEvent
 from app.strategy_engine.indicators import atr as calc_atr
+from app.strategy_engine.regime import RegimeEvaluation, evaluate_market_regime
 from app.strategy_engine.rule_evaluator import evaluate_rule_latest
 from app.strategy_engine.sandbox import compile_sandboxed_strategy, run_hook_with_timeout
 
@@ -90,6 +91,14 @@ class _RunningStrategyState:
     last_bar_ts: dict[str, int] = field(default_factory=dict)
     group_peak_pnl: dict[str, float] = field(default_factory=dict)
     realised_pnl: float = 0.0
+    last_decision: str = "IDLE"  # IDLE | BUY | SELL | NO_TRADE
+    last_state_reason: str = ""
+    last_regime: str = "UNKNOWN"
+    last_adx: float = 0.0
+    last_atr_pct: float = 0.0
+    filter_block_counts: dict[str, int] = field(default_factory=dict)
+    last_no_trade_log_key: str = ""
+    state_updated_at_ms: int = 0
 
 
 class StrategyRunner:
@@ -110,6 +119,7 @@ class StrategyRunner:
         self._eval_lock = asyncio.Lock()
         self._risk_checker: Any = None  # attached in Phase 4
         self._protective: Any = None
+        self._approval_service: Any = None
         self.auto_place_broker_sl: bool = False
 
     def attach_risk_engine(self, risk_engine: Any) -> None:
@@ -118,6 +128,10 @@ class StrategyRunner:
     def attach_protective_manager(self, protective: Any) -> None:
         self._protective = protective
         self.auto_place_broker_sl = protective is not None
+
+    def attach_approval_service(self, approval_service: Any) -> None:
+        self._approval_service = approval_service
+        approval_service.attach_callbacks(on_approved_leg=self.on_approved_leg, risk_engine=self._risk_checker)
 
     def sync_bracket_exit(self, strategy_id: int, symbol: str, reason: str) -> None:
         """Close local strategy leg tracking when broker-side SL or Target completes."""
@@ -137,13 +151,69 @@ class StrategyRunner:
     def get_runtime_snapshot(self, strategy_id: int) -> dict[str, Any]:
         st = self._active.get(strategy_id)
         if not st:
-            return {"running": False, "open_positions": {}, "realised_pnl": 0.0}
+            return {
+                "running": False,
+                "open_positions": {},
+                "realised_pnl": 0.0,
+                "decision": "IDLE",
+                "state_reason": "Strategy stopped",
+                "regime": "UNKNOWN",
+                "adx": 0.0,
+                "atr_pct": 0.0,
+                "filter_block_counts": {},
+            }
         return {
+            "strategy_id": st.strategy.id,
+            "strategy_name": st.strategy.name,
             "running": st.strategy.status == "RUNNING",
             "status": st.strategy.status,
             "open_positions": {k: v.qty for k, v in st.open_legs.items()},
             "realised_pnl": round(st.realised_pnl, 2),
+            "decision": st.last_decision,
+            "state_reason": st.last_state_reason,
+            "regime": st.last_regime,
+            "adx": st.last_adx,
+            "atr_pct": st.last_atr_pct,
+            "filter_block_counts": dict(st.filter_block_counts),
+            "updated_at_ms": st.state_updated_at_ms,
         }
+
+    def get_all_states(self) -> list[dict[str, Any]]:
+        return [self.get_runtime_snapshot(sid) for sid in sorted(self._active.keys())]
+
+    def _emit_strategy_state(self, st: _RunningStrategyState) -> None:
+        st.state_updated_at_ms = int(time.time() * 1000)
+        self._bus.publish("strategy_state", self.get_runtime_snapshot(st.strategy.id))
+
+    async def on_approved_leg(self, approval: Any, order_ids: list[str]) -> None:
+        """Update strategy open_legs state once an operator approves an entry signal."""
+        st = self._active.get(approval.strategy_id)
+        if st is None:
+            return
+        signed = approval.qty if approval.txn_type == "B" else -approval.qty
+        existing = st.open_legs.get(approval.symbol)
+        if existing is None or existing.qty == 0:
+            st.open_legs[approval.symbol] = _OpenLegState(
+                symbol=approval.symbol,
+                exchange_segment=approval.exchange_segment,
+                product=approval.product,
+                qty=signed,
+                entry_price=approval.entry_price,
+                entered_at_ms=int(time.time() * 1000),
+                peak_price=approval.entry_price,
+                trough_price=approval.entry_price,
+                leg_group=approval.leg_group,
+                last_price=approval.entry_price,
+            )
+        else:
+            new_qty = existing.qty + signed
+            if new_qty == 0:
+                st.open_legs.pop(approval.symbol, None)
+            else:
+                existing.qty = new_qty
+        st.last_decision = "BUY" if approval.txn_type == "B" else "SELL"
+        st.last_state_reason = f"Approved execution ({', '.join(approval.reasons)})"
+        self._emit_strategy_state(st)
 
     async def start_strategy(self, strategy_id: int) -> Strategy:
         factory = get_session_factory()
@@ -298,6 +368,54 @@ class StrategyRunner:
                         except Exception as exc:
                             self._bus.emit_log("ERROR", "STRATEGY", f"Strategy #{st.strategy.id} on_tick error: {exc}")
 
+    async def _record_no_trade(
+        self,
+        st: _RunningStrategyState,
+        symbol: str,
+        *,
+        reason: str,
+        filter_key: str,
+        regime: str = "SIDEWAYS",
+        adx: float = 0.0,
+        atr_pct: float = 0.0,
+        ref_price: float = 0.0,
+        persist_throttle_key: str = "",
+    ) -> None:
+        st.filter_block_counts[filter_key] = st.filter_block_counts.get(filter_key, 0) + 1
+        st.last_decision = "NO_TRADE"
+        st.last_state_reason = f"NO TRADE: {reason}"
+        st.last_regime = regime
+        st.last_adx = adx
+        st.last_atr_pct = atr_pct
+        self._emit_strategy_state(st)
+
+        t_key = persist_throttle_key or f"{symbol}:{filter_key}:{reason}"
+        if st.last_no_trade_log_key != t_key:
+            st.last_no_trade_log_key = t_key
+            sig_id = f"NOTRD-{st.strategy.id}-{int(time.time() * 1000)}-{uuid.uuid4().hex[:5]}"
+            factory = get_session_factory()
+            async with factory() as session:
+                session.add(
+                    StrategySignal(
+                        signal_id=sig_id,
+                        strategy_id=st.strategy.id,
+                        symbol=symbol,
+                        txn_type="-",
+                        qty=0,
+                        price=ref_price,
+                        reason=f"NO TRADE ({filter_key}): {reason}",
+                        status="NO_TRADE",
+                        order_ids_json="[]",
+                    )
+                )
+                await session.commit()
+            self._bus.emit_log(
+                "INFO",
+                "NO_TRADE",
+                f"[{st.strategy.name}] {symbol} NO TRADE ({filter_key}): {reason}",
+                {"strategy_id": st.strategy.id, "filter_key": filter_key, "count": st.filter_block_counts[filter_key]},
+            )
+
     async def _evaluate_strategy_on_candle(
         self, st: _RunningStrategyState, symbol: str, candle: CandleDTO
     ) -> None:
@@ -305,6 +423,19 @@ class StrategyRunner:
         df = ctx.get_candles(symbol)
         if df.empty:
             return
+
+        # Compute live market-regime metrics cleanly for dashboard visibility & filter checks
+        regime_cfg = dict(st.params.get("regime_filter") or {})
+        regime_ev = evaluate_market_regime(
+            df,
+            thresholds=regime_cfg,
+            now_ist=datetime.now(IST),
+            day_pnl=st.realised_pnl,
+        )
+        st.last_regime = regime_ev.regime
+        st.last_adx = regime_ev.adx
+        st.last_atr_pct = regime_ev.atr_pct
+        regime_enabled = bool(regime_cfg.get("enabled", False))
 
         if st.strategy.kind == "PYTHON" and st.compiled is not None:
             try:
@@ -315,8 +446,42 @@ class StrategyRunner:
                     ctx.signals,
                     key=lambda s: (0 if s.is_exit else 1, 0 if s.txn_type == "B" else 1),
                 )
+                # Always execute protective exits; block entries if strategy or enabled regime filter emits NO_TRADE
                 for sig in ordered_sigs:
-                    await self._execute_signal(st, sig, ref_price=candle.close)
+                    if sig.is_exit:
+                        await self._execute_signal(st, sig, ref_price=candle.close)
+                entry_sigs = [s for s in ordered_sigs if not s.is_exit]
+                if ctx.no_trade_decisions:
+                    nt = ctx.no_trade_decisions[-1]
+                    await self._record_no_trade(
+                        st,
+                        nt.symbol,
+                        reason=nt.reason,
+                        filter_key=nt.filter_key,
+                        regime=nt.regime or regime_ev.regime,
+                        adx=nt.adx or regime_ev.adx,
+                        atr_pct=nt.atr_pct or regime_ev.atr_pct,
+                        ref_price=candle.close,
+                        persist_throttle_key=f"{nt.symbol}:{nt.filter_key}:{candle.timestamp}",
+                    )
+                elif regime_enabled and not regime_ev.allow_trade and entry_sigs:
+                    await self._record_no_trade(
+                        st,
+                        symbol,
+                        reason=regime_ev.reason,
+                        filter_key=regime_ev.failed_filters[0] if regime_ev.failed_filters else "regime_blocked",
+                        regime=regime_ev.regime,
+                        adx=regime_ev.adx,
+                        atr_pct=regime_ev.atr_pct,
+                        ref_price=candle.close,
+                        persist_throttle_key=f"{symbol}:{regime_ev.failed_filters}:{candle.timestamp}",
+                    )
+                else:
+                    for sig in entry_sigs:
+                        await self._execute_signal(st, sig, ref_price=candle.close)
+                    if not entry_sigs and not ctx.signals:
+                        st.last_state_reason = f"Scanning ({regime_ev.regime}, ADX {regime_ev.adx:.0f})"
+                        self._emit_strategy_state(st)
             except Exception as exc:
                 self._bus.emit_log("ERROR", "STRATEGY", f"Strategy #{st.strategy.id} on_candle error: {exc}")
             return
@@ -330,20 +495,63 @@ class StrategyRunner:
         elif pos < 0 and evaluate_rule_latest(df, st.rules.get("exit_short")):
             ctx.exit_position(symbol, reason="visual_exit_short")
 
-        # Refresh pos after exit signal
+        for exit_sig in [s for s in ctx.signals if s.is_exit]:
+            await self._execute_signal(st, exit_sig, ref_price=candle.close)
+
         has_exit = any(s.is_exit for s in ctx.signals)
         if not has_exit:
-            if pos <= 0 and direction in ("LONG", "BOTH") and evaluate_rule_latest(df, st.rules.get("entry_long")):
-                if pos < 0:
-                    ctx.exit_position(symbol, reason="signal_reversal")
-                ctx.buy(symbol, order_type=st.strategy.entry_order_type, product=st.strategy.product, reason="visual_entry_long")  # type: ignore[arg-type]
-            elif pos >= 0 and direction in ("SHORT", "BOTH") and evaluate_rule_latest(df, st.rules.get("entry_short")):
-                if pos > 0:
-                    ctx.exit_position(symbol, reason="signal_reversal")
-                ctx.sell(symbol, order_type=st.strategy.entry_order_type, product=st.strategy.product, reason="visual_entry_short")  # type: ignore[arg-type]
+            wants_long = pos <= 0 and direction in ("LONG", "BOTH") and evaluate_rule_latest(df, st.rules.get("entry_long"))
+            wants_short = not wants_long and pos >= 0 and direction in ("SHORT", "BOTH") and evaluate_rule_latest(df, st.rules.get("entry_short"))
+            if regime_enabled and not regime_ev.allow_trade:
+                if wants_long or wants_short or pos == 0:
+                    await self._record_no_trade(
+                        st,
+                        symbol,
+                        reason=regime_ev.reason,
+                        filter_key=regime_ev.failed_filters[0] if regime_ev.failed_filters else "regime_blocked",
+                        regime=regime_ev.regime,
+                        adx=regime_ev.adx,
+                        atr_pct=regime_ev.atr_pct,
+                        ref_price=candle.close,
+                        persist_throttle_key=f"{symbol}:{regime_ev.failed_filters}:{candle.timestamp}",
+                    )
+                return
 
-        for sig in ctx.signals:
-            await self._execute_signal(st, sig, ref_price=candle.close)
+            if wants_long:
+                if pos < 0:
+                    await self._execute_signal(
+                        st,
+                        StrategySignalEvent(symbol=symbol, exchange_segment=st.symbols[0].get("exchange_segment", "NSE"), txn_type="B", qty=abs(pos), product=st.strategy.product, reason="signal_reversal", is_exit=True),  # type: ignore[arg-type]
+                        ref_price=candle.close,
+                    )
+                entry_sig = StrategySignalEvent(
+                    symbol=symbol,
+                    exchange_segment=ctx._segments.get(symbol, "NSE"),  # type: ignore[arg-type]
+                    txn_type="B",
+                    order_type=st.strategy.entry_order_type,  # type: ignore[arg-type]
+                    product=st.strategy.product,  # type: ignore[arg-type]
+                    reason=f"visual_entry_long ({regime_ev.regime}, ADX {regime_ev.adx:.0f})",
+                )
+                await self._execute_signal(st, entry_sig, ref_price=candle.close)
+            elif wants_short:
+                if pos > 0:
+                    await self._execute_signal(
+                        st,
+                        StrategySignalEvent(symbol=symbol, exchange_segment=ctx._segments.get(symbol, "NSE"), txn_type="S", qty=abs(pos), product=st.strategy.product, reason="signal_reversal", is_exit=True),  # type: ignore[arg-type]
+                        ref_price=candle.close,
+                    )
+                entry_sig = StrategySignalEvent(
+                    symbol=symbol,
+                    exchange_segment=ctx._segments.get(symbol, "NSE"),  # type: ignore[arg-type]
+                    txn_type="S",
+                    order_type=st.strategy.entry_order_type,  # type: ignore[arg-type]
+                    product=st.strategy.product,  # type: ignore[arg-type]
+                    reason=f"visual_entry_short ({regime_ev.regime}, ADX {regime_ev.adx:.0f})",
+                )
+                await self._execute_signal(st, entry_sig, ref_price=candle.close)
+            else:
+                st.last_state_reason = f"Scanning ({regime_ev.regime}, ADX {regime_ev.adx:.0f})"
+                self._emit_strategy_state(st)
 
     async def _check_exits(
         self,
@@ -518,6 +726,42 @@ class StrategyRunner:
             )
 
         signal_id = f"STRAT-{st.strategy.id}-{int(time.time() * 1000)}-{uuid.uuid4().hex[:6]}"
+        st.last_decision = "BUY" if sig.txn_type == "B" else "SELL"
+        st.last_state_reason = sig.reason
+        st.last_no_trade_log_key = ""
+        self._emit_strategy_state(st)
+
+        # User-Approved Execution gate for strategy entry signals (OFF | APPROVE | AUTO)
+        if not sig.is_exit and self._approval_service is not None:
+            mode = self._approval_service.placement_mode
+            if mode == "OFF":
+                await self._approval_service.record_blocked_off_mode(
+                    signal_id=signal_id,
+                    strategy_id=st.strategy.id,
+                    strategy_name=st.strategy.name,
+                    symbol=sig.symbol,
+                    txn_type=sig.txn_type,
+                    qty=qty,
+                    price=ref_price or sig.price,
+                    reason=sig.reason,
+                )
+                return []
+            if mode == "APPROVE":
+                spec_for_card = protective_spec or ProtectiveSpec(sl_order_type="SL-MKT", sl_pct=10.0)
+                await self._approval_service.queue_signal_for_approval(
+                    signal_id=signal_id,
+                    strategy_id=st.strategy.id,
+                    strategy_name=st.strategy.name,
+                    req=req,
+                    reference_ltp=ref_price or sig.price,
+                    reasons=[sig.reason] if sig.reason else ["strategy_signal"],
+                    protective_spec=spec_for_card,
+                    strategy_pnl=st.realised_pnl,
+                    open_legs_map={k: v.qty for k, v in st.open_legs.items()},
+                    leg_group=sig.leg_group,
+                )
+                return []
+
         order_ids = await self._om.place_order(
             req,
             signal_id=signal_id,

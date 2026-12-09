@@ -28,12 +28,36 @@ export function TopBar() {
     session,
     feed,
     setFeed,
+    executionConfig,
+    setExecutionConfig,
+    pendingApprovals,
     setActiveTab,
     setShowLoginModal,
     refreshAll,
     addToast,
     loading,
   } = useTerminalStore();
+
+  const [confirmAutoModal, setConfirmAutoModal] = useState(false);
+  const pendingCount = pendingApprovals.filter((a) => a.status === "PENDING").length;
+
+  const handlePlacementModeChange = async (mode: "OFF" | "APPROVE" | "AUTO") => {
+    if (mode === "AUTO" && !executionConfig.auto_explicitly_enabled) {
+      setConfirmAutoModal(true);
+      return;
+    }
+    try {
+      const cfg = await api.setExecutionMode({ placement_mode: mode, confirm_auto: mode === "AUTO" });
+      setExecutionConfig(cfg);
+      addToast({ type: "info", title: `Strategy Execution: ${mode}` });
+    } catch (err) {
+      addToast({
+        type: "error",
+        title: "Execution Mode Error",
+        message: err instanceof ApiError ? err.message : "Failed to update mode",
+      });
+    }
+  };
 
   const [countdown, setCountdown] = useState<number | null>(
     session?.expires_in_seconds ?? null
@@ -221,6 +245,40 @@ export function TopBar() {
             </div>
           )}
 
+          {/* Strategy Execution Placement Mode: OFF / APPROVE / AUTO */}
+          <div
+            className="flex items-center gap-0.5 rounded border border-slate-300 bg-slate-100 p-0.5 text-[10px] font-bold dark:border-[#1E222D] dark:bg-[#0B0E14]"
+            title="Strategy order placement mode (default: Approve each trade)"
+          >
+            {(
+              [
+                { id: "OFF", label: "OFF" },
+                { id: "APPROVE", label: `APPROVE${pendingCount > 0 ? ` (${pendingCount})` : ""}` },
+                { id: "AUTO", label: "AUTO" },
+              ] as const
+            ).map((opt) => {
+              const active = executionConfig.placement_mode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => handlePlacementModeChange(opt.id)}
+                  className={`rounded px-1.5 py-0.5 transition ${
+                    active
+                      ? opt.id === "AUTO"
+                        ? "bg-amber-600 text-white"
+                        : opt.id === "APPROVE"
+                        ? "bg-blue-600 text-white"
+                        : "bg-slate-700 text-white"
+                      : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
           <button
             onClick={() => setConfirmKillModal(true)}
             className="rounded border border-red-500/60 bg-red-600 px-2.5 py-1 text-[11px] font-bold tracking-wider text-white hover:bg-red-500"
@@ -337,6 +395,47 @@ export function TopBar() {
       )}
 
       {/* Global Kill Switch Confirmation */}
+      {confirmAutoModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-sm rounded-lg border border-amber-500/50 bg-white p-5 text-slate-900 shadow-2xl dark:bg-[#131722] dark:text-slate-100">
+            <div className="flex items-center gap-2 text-amber-500">
+              <AlertTriangle className="h-5 w-5" />
+              <h3 className="text-sm font-bold">Enable AUTO Strategy Execution?</h3>
+            </div>
+            <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
+              In <strong>AUTO</strong> mode, strategy entry signals submit immediately without showing a confirmation card (all backend risk checks and broker-side SL placement remain active).
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                onClick={() => setConfirmAutoModal(false)}
+                className="rounded border border-slate-300 px-3 py-1.5 text-xs dark:border-[#1E222D]"
+              >
+                Keep Approve Each
+              </button>
+              <button
+                onClick={async () => {
+                  try {
+                    const cfg = await api.setExecutionMode({ placement_mode: "AUTO", confirm_auto: true });
+                    setExecutionConfig(cfg);
+                    setConfirmAutoModal(false);
+                    addToast({ type: "warning", title: "AUTO Strategy Execution Enabled" });
+                  } catch (err) {
+                    addToast({
+                      type: "error",
+                      title: "Failed",
+                      message: err instanceof ApiError ? err.message : "Error",
+                    });
+                  }
+                }}
+                className="rounded bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-500"
+              >
+                Enable AUTO
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {confirmKillModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
           <div className="w-full max-w-sm rounded-lg border border-red-500/50 bg-white p-5 text-slate-900 shadow-2xl dark:bg-[#131722] dark:text-slate-100">

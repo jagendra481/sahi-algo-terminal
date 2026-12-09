@@ -39,6 +39,7 @@ class BacktestRequest(BaseModel):
     initial_capital: float = Field(default=500_000.0, gt=0)
     slippage_bps: float = Field(default=2.0, ge=0)
     candles: list[dict[str, Any]] | None = None
+    compare_filters: bool = True
 
 
 class OptimizeRequest(BacktestRequest):
@@ -122,6 +123,7 @@ async def run_backtest_endpoint(
             exit_config=cfg["exit_config"],
             initial_capital=body.initial_capital,
             slippage_bps=body.slippage_bps,
+            compare_filters=body.compare_filters,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail={"code": "BACKTEST_ERROR", "message": str(exc)}) from exc

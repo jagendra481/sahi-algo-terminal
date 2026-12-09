@@ -479,3 +479,64 @@ export interface ToastItem {
   message?: string;
   count?: number;
 }
+
+export type ExecutionPlacementMode = "OFF" | "APPROVE" | "AUTO";
+
+export interface ExecutionConfig {
+  placement_mode: ExecutionPlacementMode;
+  auto_explicitly_enabled: boolean;
+  signal_ttl_seconds: number;
+  price_drift_warn_pct: number;
+  price_drift_block_pct: number;
+  sound_enabled: boolean;
+}
+
+export interface PendingTradeApproval {
+  approval_id: string;
+  signal_id: string;
+  strategy_id: number;
+  strategy_name: string;
+  symbol: string;
+  exchange_segment: "NSE" | "NFO" | "BSE" | "BFO";
+  instrument_id: number;
+  txn_type: "B" | "S";
+  order_type: string;
+  product: string;
+  lots: number;
+  lot_size: number;
+  qty: number;
+  entry_price: number;
+  sl_trigger_price: number;
+  target_price: number;
+  risk_inr: number;
+  risk_reward: number | null;
+  margin_required: number;
+  available_margin: number;
+  execution_mode: ExecutionMode;
+  reasons: string[];
+  created_at_ms: number;
+  expires_at_ms: number;
+  remaining_seconds: number;
+  created_at: string;
+  expires_at: string;
+  status: "PENDING" | "APPROVED" | "REJECTED" | "EXPIRED";
+  sl_order_type: string;
+  resolution_reason?: string | null;
+  order_ids?: string[];
+}
+
+export interface StrategyStateSnapshot {
+  strategy_id: number;
+  strategy_name: string;
+  running: boolean;
+  status: string;
+  open_positions: Record<string, number>;
+  realised_pnl: number;
+  decision: "IDLE" | "BUY" | "SELL" | "NO_TRADE";
+  state_reason: string;
+  regime: "TRENDING" | "SIDEWAYS" | "VOLATILE" | "UNKNOWN";
+  adx: number;
+  atr_pct: number;
+  filter_block_counts: Record<string, number>;
+  updated_at_ms?: number;
+}

@@ -7,6 +7,7 @@ import { PositionsTable } from "./components/PositionsTable";
 import { Sidebar } from "./components/Sidebar";
 import { ToastContainer } from "./components/ToastContainer";
 import { TopBar } from "./components/TopBar";
+import { TradeApprovalModal } from "./components/TradeApprovalModal";
 import { useWebSocketRelay } from "./hooks/useWebSocketRelay";
 import { BacktestPage } from "./pages/BacktestPage";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -105,6 +106,7 @@ export function App() {
       </div>
       <LoginModal />
       <OrderTicketModal />
+      <TradeApprovalModal />
       <ToastContainer />
     </div>
   );

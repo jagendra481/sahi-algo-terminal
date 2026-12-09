@@ -10,6 +10,20 @@ import pandas as pd
 from app.broker.base import CandleDTO, OrderDTO, TickDTO
 from app.strategy_engine import indicators as ind
 from app.strategy_engine.patterns import detect_candlestick_patterns, detect_price_action
+from app.strategy_engine.regime import RegimeEvaluation, evaluate_market_regime
+
+
+@dataclass
+class NoTradeDecision:
+    """Explicit NO_TRADE state emitted when a strategy or filter blocks trading."""
+
+    symbol: str
+    reason: str
+    filter_key: str = "strategy_rule"
+    regime: str = "SIDEWAYS"
+    adx: float = 0.0
+    atr_pct: float = 0.0
+    details: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -55,6 +69,7 @@ class StrategyContext:
         self._ltp = ltp_by_symbol or {}
         self._leg_groups = leg_groups_by_symbol or {}
         self.signals: list[StrategySignalEvent] = []
+        self.no_trade_decisions: list[NoTradeDecision] = []
         self.logs: list[str] = []
 
     @property
@@ -164,6 +179,61 @@ class StrategyContext:
         for sym, qty in list(self._positions.items()):
             if qty != 0 and self._leg_groups.get(sym) == leg_group:
                 self.exit_position(sym, reason=reason)
+
+    def no_trade(
+        self,
+        symbol: str,
+        reason: str,
+        *,
+        filter_key: str = "strategy_rule",
+        regime: str = "SIDEWAYS",
+        adx: float = 0.0,
+        atr_pct: float = 0.0,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        """Explicitly declare a NO_TRADE decision with a human-readable filter reason."""
+        self.no_trade_decisions.append(
+            NoTradeDecision(
+                symbol=symbol,
+                reason=reason,
+                filter_key=filter_key,
+                regime=regime,
+                adx=adx,
+                atr_pct=atr_pct,
+                details=details or {},
+            )
+        )
+
+    def check_regime(
+        self,
+        symbol: str,
+        thresholds: dict[str, Any] | None = None,
+        *,
+        spread_pct: float | None = None,
+        dte_days: int | None = None,
+        day_pnl: float = 0.0,
+    ) -> RegimeEvaluation:
+        """Evaluate ADX + ATR + VWAP market regime and operational filters for symbol."""
+        df = self.get_candles(symbol)
+        merged = {**(self.params.get("regime_filter") or {}), **(thresholds or {})}
+        ev = evaluate_market_regime(
+            df,
+            thresholds=merged,
+            spread_pct=spread_pct,
+            dte_days=dte_days,
+            day_pnl=day_pnl,
+        )
+        if not ev.allow_trade:
+            self.no_trade(
+                symbol,
+                ev.reason,
+                filter_key=ev.failed_filters[0] if ev.failed_filters else "regime_blocked",
+                regime=ev.regime,
+                adx=ev.adx,
+                atr_pct=ev.atr_pct,
+                details=ev.to_dict(),
+            )
+        return ev
 
     # ------------------------------------------------------------------
     # Options Analytics Helpers exposed to Strategies

@@ -11,8 +11,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AppContainer, get_container
+from app.broker.base import BrokerError
 from app.models.database import get_db
 from app.models.tables import Strategy, StrategySignal, StrategyVersion
+from app.services.approval_service import ExecutionPlacementMode
 from app.strategy_engine.sandbox import SandboxSecurityError, validate_strategy_ast
 from app.strategy_engine.templates import STRATEGY_TEMPLATES, get_template_by_id
 
@@ -44,6 +46,27 @@ class StrategyCloneBody(BaseModel):
 
 class ValidateCodeBody(BaseModel):
     code: str
+
+
+class ExecutionModeUpdateBody(BaseModel):
+    placement_mode: ExecutionPlacementMode | None = None
+    confirm_auto: bool = False
+    signal_ttl_seconds: int | None = Field(default=None, ge=10, le=600)
+    price_drift_warn_pct: float | None = Field(default=None, ge=0.05, le=20.0)
+    price_drift_block_pct: float | None = Field(default=None, ge=0.1, le=50.0)
+    sound_enabled: bool | None = None
+
+
+class ApproveSignalBody(BaseModel):
+    qty: int | None = Field(default=None, gt=0)
+    sl_trigger_price: float | None = Field(default=None, ge=0.0)
+    target_price: float | None = Field(default=None, ge=0.0)
+    confirm_price_drift: bool = False
+    latest_ltp_override: float | None = Field(default=None, gt=0.0)
+
+
+class RejectSignalBody(BaseModel):
+    reason: str = "Rejected by operator"
 
 
 def _serialize_strategy(row: Strategy, runtime: dict[str, Any]) -> dict[str, Any]:
@@ -84,6 +107,115 @@ async def validate_python_code(body: ValidateCodeBody) -> dict[str, object]:
         return {"valid": True}
     except SandboxSecurityError as exc:
         return {"valid": False, "error": str(exc)}
+
+
+@router.get("/execution-mode")
+async def get_execution_mode(
+    container: AppContainer = Depends(get_container),
+) -> dict[str, object]:
+    """Return strategy execution placement mode (OFF / APPROVE / AUTO) and approval settings."""
+    return container.approval_service.get_config()
+
+
+@router.post("/execution-mode")
+async def update_execution_mode(
+    body: ExecutionModeUpdateBody,
+    container: AppContainer = Depends(get_container),
+) -> dict[str, object]:
+    """Update strategy order placement mode (AUTO requires confirm_auto=true)."""
+    try:
+        cfg = container.approval_service.set_config(
+            placement_mode=body.placement_mode,
+            confirm_auto=body.confirm_auto,
+            signal_ttl_seconds=body.signal_ttl_seconds,
+            price_drift_warn_pct=body.price_drift_warn_pct,
+            price_drift_block_pct=body.price_drift_block_pct,
+            sound_enabled=body.sound_enabled,
+        )
+        return {"ok": True, **cfg}
+    except BrokerError as exc:
+        raise HTTPException(
+            status_code=exc.status or 400,
+            detail={"code": exc.code or "EXECUTION_MODE_ERROR", "message": exc.message},
+        ) from exc
+
+
+@router.get("/approvals")
+async def list_approvals(
+    include_resolved: bool = True,
+    container: AppContainer = Depends(get_container),
+) -> dict[str, object]:
+    """List pending and recent strategy trade approval cards."""
+    items = await container.approval_service.list_approvals(include_resolved=include_resolved)
+    return {"approvals": items, "config": container.approval_service.get_config()}
+
+
+@router.post("/approvals/{approval_id}/approve")
+async def approve_pending_signal(
+    approval_id: str,
+    body: ApproveSignalBody,
+    container: AppContainer = Depends(get_container),
+) -> dict[str, object]:
+    """Approve (with optional qty/SL/target edits), re-run risk checks, and execute signal."""
+    try:
+        return await container.approval_service.approve_signal(
+            approval_id,
+            qty=body.qty,
+            sl_trigger_price=body.sl_trigger_price,
+            target_price=body.target_price,
+            confirm_price_drift=body.confirm_price_drift,
+            latest_ltp_override=body.latest_ltp_override,
+        )
+    except BrokerError as exc:
+        raise HTTPException(
+            status_code=exc.status or 400,
+            detail={"code": exc.code or "APPROVAL_ERROR", "message": exc.message},
+        ) from exc
+
+
+@router.post("/approvals/{approval_id}/reject")
+async def reject_pending_signal(
+    approval_id: str,
+    body: RejectSignalBody,
+    container: AppContainer = Depends(get_container),
+) -> dict[str, object]:
+    """Reject a pending strategy trade approval."""
+    try:
+        return await container.approval_service.reject_signal(approval_id, reason=body.reason)
+    except BrokerError as exc:
+        raise HTTPException(
+            status_code=exc.status or 400,
+            detail={"code": exc.code or "REJECT_ERROR", "message": exc.message},
+        ) from exc
+
+
+@router.get("/states")
+async def get_strategy_states(
+    db: AsyncSession = Depends(get_db),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, object]:
+    """Return per-strategy BUY/SELL/NO_TRADE states, regime diagnostics, filter block counts, and recent signals."""
+    states = container.strategy_runner.get_all_states()
+    res = await db.execute(select(StrategySignal).order_by(StrategySignal.id.desc()).limit(50))
+    sigs = list(res.scalars().all())
+    return {
+        "states": states,
+        "recent_signals": [
+            {
+                "signal_id": s.signal_id,
+                "strategy_id": s.strategy_id,
+                "symbol": s.symbol,
+                "txn_type": s.txn_type,
+                "qty": s.qty,
+                "price": s.price,
+                "reason": s.reason,
+                "status": s.status,
+                "order_ids": json.loads(s.order_ids_json or "[]"),
+                "created_at": s.created_at.isoformat() if s.created_at else None,
+            }
+            for s in sigs
+        ],
+    }
 
 
 @router.get("")

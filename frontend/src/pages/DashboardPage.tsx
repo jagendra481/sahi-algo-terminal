@@ -6,6 +6,7 @@ import { InstrumentSearchBar } from "../components/InstrumentSearchBar";
 import { LogConsole } from "../components/LogConsole";
 import { OrdersAndHoldingsPanel } from "../components/OrdersAndHoldingsPanel";
 import { PositionsTable } from "../components/PositionsTable";
+import { StrategySignalsPanel } from "../components/StrategySignalsPanel";
 import { WatchlistPanel } from "../components/WatchlistPanel";
 
 type LayoutPrefs = {
@@ -114,6 +115,7 @@ export function DashboardPage() {
           } ${prefs.watchlistRight ? "xl:order-1" : "xl:order-2"}`}
         >
           {prefs.showChart && <ChartPanel />}
+          <StrategySignalsPanel />
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
             {prefs.showPositions && (
               <div className={prefs.showOrders ? "lg:col-span-6" : "lg:col-span-12"}>

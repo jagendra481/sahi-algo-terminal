@@ -43,3 +43,5 @@ Run this checklist in **PAPER mode** during live NSE/BSE market hours (`09:15–
 - [ ] Open **Risk** / **System Health** → review `max_daily_loss_inr`, `max_order_value_inr`, `max_position_value_inr`, `max_qty_per_order`, and `block_on_stale_feed = true`.
 - [ ] Verify **Global Kill Switch** test (`Verify Kill Switch` in System Health or Risk page test) arms & resets cleanly without leaving live/open orders.
 - [ ] Review **Go-Live Checklist** on **System Health** → confirm `LIVE` remains **LOCKED** during stabilization until all items show green.
+- [ ] Verify **Strategy Execution Mode** (`OFF` / `APPROVE` / `AUTO`) in TopBar defaults to **`APPROVE`** and `AUTO` asks for explicit confirmation.
+- [ ] Run a strategy with **Market-Regime Filter** enabled → verify **Dashboard Strategy Decisions** shows `NO TRADE: ...` with ADX/ATR/regime & blocked counters, and **Backtest** displays **With Filters vs Without Filters** delta metrics.

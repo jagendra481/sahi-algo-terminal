@@ -3,14 +3,18 @@ import { api } from "../api/client";
 import type {
   Candle,
   DashboardSummary,
+  ExecutionConfig,
   FeedHealth,
   Holding,
   LogEvent,
   NavTab,
   Order,
   OrderTicketDraft,
+  PendingTradeApproval,
   Position,
   SessionStatus,
+  StrategySignalRecord,
+  StrategyStateSnapshot,
   Tick,
   Timeframe,
   ToastItem,
@@ -52,7 +56,16 @@ interface TerminalState {
   orderDraft: OrderTicketDraft | null;
   logs: LogEvent[];
   toasts: ToastItem[];
+  executionConfig: ExecutionConfig;
+  pendingApprovals: PendingTradeApproval[];
+  strategyStates: StrategyStateSnapshot[];
+  recentSignals: (StrategySignalRecord & { strategy_id?: number })[];
   loading: boolean;
+
+  setExecutionConfig: (cfg: ExecutionConfig) => void;
+  upsertApproval: (apr: PendingTradeApproval) => void;
+  upsertStrategyState: (st: StrategyStateSnapshot) => void;
+  refreshApprovalsAndStates: () => Promise<void>;
 
   setTheme: (theme: "dark" | "light") => void;
   setActiveTab: (tab: NavTab) => void;
@@ -129,7 +142,52 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   orderDraft: null,
   logs: [],
   toasts: [],
+  executionConfig: {
+    placement_mode: "APPROVE",
+    auto_explicitly_enabled: false,
+    signal_ttl_seconds: 60,
+    price_drift_warn_pct: 1.0,
+    price_drift_block_pct: 2.5,
+    sound_enabled: true,
+  },
+  pendingApprovals: [],
+  strategyStates: [],
+  recentSignals: [],
   loading: false,
+
+  setExecutionConfig: (executionConfig) => set({ executionConfig }),
+  upsertApproval: (apr) =>
+    set((state) => {
+      const idx = state.pendingApprovals.findIndex((a) => a.approval_id === apr.approval_id);
+      if (idx === -1) return { pendingApprovals: [apr, ...state.pendingApprovals].slice(0, 50) };
+      const next = [...state.pendingApprovals];
+      next[idx] = apr;
+      return { pendingApprovals: next };
+    }),
+  upsertStrategyState: (st) =>
+    set((state) => {
+      const idx = state.strategyStates.findIndex((s) => s.strategy_id === st.strategy_id);
+      if (idx === -1) return { strategyStates: [...state.strategyStates, st] };
+      const next = [...state.strategyStates];
+      next[idx] = st;
+      return { strategyStates: next };
+    }),
+  refreshApprovalsAndStates: async () => {
+    try {
+      const [aprRes, stRes] = await Promise.all([
+        api.getApprovals(true),
+        api.getStrategyStates(),
+      ]);
+      set({
+        pendingApprovals: aprRes.approvals,
+        executionConfig: aprRes.config,
+        strategyStates: stRes.states,
+        recentSignals: stRes.recent_signals,
+      });
+    } catch {
+      // ignore transient errors
+    }
+  },
 
   setTheme: (theme) => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -322,6 +380,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
         orders: ordRes.orders,
         watchlist: wlRes.items,
       });
+      get().refreshApprovalsAndStates().catch(() => {});
 
       // Ensure watchlist, active chart symbol, and open positions stay subscribed cleanly
       if (statusRes.session?.authenticated) {
