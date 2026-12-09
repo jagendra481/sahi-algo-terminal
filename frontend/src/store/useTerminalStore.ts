@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api } from "../api/client";
 import type {
+  AiAnalystSuggestion,
   Candle,
   DashboardSummary,
   ExecutionConfig,
@@ -60,8 +61,15 @@ interface TerminalState {
   pendingApprovals: PendingTradeApproval[];
   strategyStates: StrategyStateSnapshot[];
   recentSignals: (StrategySignalRecord & { strategy_id?: number })[];
+  aiSuggestions: Record<string, AiAnalystSuggestion>;
+  activeTimeframe: Timeframe;
+  chartCaptureFn: (() => string | null) | null;
   loading: boolean;
 
+  setActiveTimeframe: (tf: Timeframe) => void;
+  setChartCaptureFn: (fn: (() => string | null) | null) => void;
+  upsertAiSuggestion: (s: AiAnalystSuggestion) => void;
+  dismissAiSuggestionLocal: (symbol: string) => void;
   setExecutionConfig: (cfg: ExecutionConfig) => void;
   upsertApproval: (apr: PendingTradeApproval) => void;
   upsertStrategyState: (st: StrategyStateSnapshot) => void;
@@ -153,8 +161,23 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   pendingApprovals: [],
   strategyStates: [],
   recentSignals: [],
+  aiSuggestions: {},
+  activeTimeframe: "5m",
+  chartCaptureFn: null,
   loading: false,
 
+  setActiveTimeframe: (activeTimeframe) => set({ activeTimeframe }),
+  setChartCaptureFn: (chartCaptureFn) => set({ chartCaptureFn }),
+  upsertAiSuggestion: (s) =>
+    set((state) => ({
+      aiSuggestions: { ...state.aiSuggestions, [s.symbol]: s },
+    })),
+  dismissAiSuggestionLocal: (symbol) =>
+    set((state) => {
+      const next = { ...state.aiSuggestions };
+      delete next[symbol];
+      return { aiSuggestions: next };
+    }),
   setExecutionConfig: (executionConfig) => set({ executionConfig }),
   upsertApproval: (apr) =>
     set((state) => {

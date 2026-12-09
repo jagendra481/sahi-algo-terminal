@@ -45,3 +45,4 @@ Run this checklist in **PAPER mode** during live NSE/BSE market hours (`09:15–
 - [ ] Review **Go-Live Checklist** on **System Health** → confirm `LIVE` remains **LOCKED** during stabilization until all items show green.
 - [ ] Verify **Strategy Execution Mode** (`OFF` / `APPROVE` / `AUTO`) in TopBar defaults to **`APPROVE`** and `AUTO` asks for explicit confirmation.
 - [ ] Run a strategy with **Market-Regime Filter** enabled → verify **Dashboard Strategy Decisions** shows `NO TRADE: ...` with ADX/ATR/regime & blocked counters, and **Backtest** displays **With Filters vs Without Filters** delta metrics.
+- [ ] In **Dashboard → AI Analyst**, click **Analyze now** (optionally toggle **Include chart image**) → verify suggestions/levels draw dashed on chart, **Send to approval** queues a standard `Approve each trade` card (never auto-executes), and **Perf / Audit** tabs show R-multiple tracking and token/cost logs.

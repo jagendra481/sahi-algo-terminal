@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useTerminalStore } from "../store/useTerminalStore";
 import type {
+  AiAnalystSuggestion,
   Candle,
   ExecutionConfig,
   FeedHealth,
@@ -40,6 +41,7 @@ export function useWebSocketRelay(): void {
   const setExecutionConfig = useTerminalStore((s) => s.setExecutionConfig);
   const upsertApproval = useTerminalStore((s) => s.upsertApproval);
   const upsertStrategyState = useTerminalStore((s) => s.upsertStrategyState);
+  const upsertAiSuggestion = useTerminalStore((s) => s.upsertAiSuggestion);
   const pushLog = useTerminalStore((s) => s.pushLog);
   const addToast = useTerminalStore((s) => s.addToast);
 
@@ -123,6 +125,8 @@ export function useWebSocketRelay(): void {
             setExecutionConfig(msg.data as ExecutionConfig);
           } else if (msg.type === "strategy_state") {
             upsertStrategyState(msg.data as StrategyStateSnapshot);
+          } else if (msg.type === "ai_suggestion") {
+            upsertAiSuggestion(msg.data as AiAnalystSuggestion);
           } else if (msg.type === "log_event") {
             pushLog({
               id: `${msg.timestamp}-${Math.random().toString(36).slice(2, 6)}`,

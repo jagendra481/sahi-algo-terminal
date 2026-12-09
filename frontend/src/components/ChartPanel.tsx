@@ -6,7 +6,9 @@ import {
   createSeriesMarkers,
   HistogramSeries,
   LineSeries,
+  LineStyle,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
   type SeriesMarker,
@@ -39,6 +41,9 @@ export function ChartPanel() {
     openOrderTicket,
     ticks,
     session,
+    aiSuggestions,
+    setActiveTimeframe,
+    setChartCaptureFn,
     bumpChartSeriesUpdates,
   } = useTerminalStore();
 
@@ -54,6 +59,7 @@ export function ChartPanel() {
   const ema9Ref = useRef<ISeriesApi<"Line"> | null>(null);
   const ema21Ref = useRef<ISeriesApi<"Line"> | null>(null);
   const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
+  const aiPriceLinesRef = useRef<IPriceLine[]>([]);
   const lastCandleRef = useRef<Candle | null>(null);
 
   // Auto-subscribe the active chart instrument on SahiFeed so ticks stream immediately
@@ -161,8 +167,75 @@ export function ChartPanel() {
   }, [theme]);
 
   useEffect(() => {
+    setActiveTimeframe(timeframe);
     chartRef.current?.timeScale().applyOptions({ secondsVisible: timeframe === "1s" });
-  }, [timeframe]);
+  }, [timeframe, setActiveTimeframe]);
+
+  // Register screenshot helper for optional AI chart-image toggle
+  useEffect(() => {
+    setChartCaptureFn(() => {
+      try {
+        return chartRef.current?.takeScreenshot().toDataURL("image/png") ?? null;
+      } catch {
+        return null;
+      }
+    });
+    return () => setChartCaptureFn(null);
+  }, [setChartCaptureFn]);
+
+  // Draw dashed Entry / SL / Target lines from AI Analyst suggestion on chart
+  const activeAi = aiSuggestions[activeSymbol.symbol];
+  useEffect(() => {
+    const cSeries = candleSeriesRef.current;
+    if (!cSeries) return;
+    for (const ln of aiPriceLinesRef.current) {
+      try {
+        cSeries.removePriceLine(ln);
+      } catch {
+        // ignore stale lines
+      }
+    }
+    aiPriceLinesRef.current = [];
+    if (!activeAi?.available || (activeAi.action !== "BUY" && activeAi.action !== "SELL")) {
+      return;
+    }
+    if (activeAi.entry_price && activeAi.entry_price > 0) {
+      aiPriceLinesRef.current.push(
+        cSeries.createPriceLine({
+          price: activeAi.entry_price,
+          color: "#A855F7",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: `AI ${activeAi.action}`,
+        })
+      );
+    }
+    if (activeAi.stop_loss && activeAi.stop_loss > 0) {
+      aiPriceLinesRef.current.push(
+        cSeries.createPriceLine({
+          price: activeAi.stop_loss,
+          color: "#EF4444",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: "AI SL",
+        })
+      );
+    }
+    if (activeAi.targets && activeAi.targets[0] > 0) {
+      aiPriceLinesRef.current.push(
+        cSeries.createPriceLine({
+          price: activeAi.targets[0],
+          color: "#10B981",
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: "AI Target",
+        })
+      );
+    }
+  }, [activeAi, activeSymbol.symbol]);
 
   // Populate series + order markers when candles or orders update
   useEffect(() => {

@@ -72,6 +72,18 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_to_email: str = ""
 
+    # AI Analyst (Anthropic Claude backend-only integration; never places orders automatically)
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-sonnet-5-5"
+    ai_timeout_seconds: float = 20.0
+    ai_max_calls_per_minute: int = 6
+    ai_daily_call_limit: int = 100
+    ai_daily_cost_limit_usd: float = 2.0
+    ai_cache_ttl_seconds: int = 45
+    ai_min_risk_reward: float = 1.2
+    ai_second_opinion_mode: Literal["show_only", "block_strong_disagree"] = "show_only"
+    ai_disagree_confidence_threshold: int = 75
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { LayoutGrid } from "lucide-react";
 import { AccountTiles } from "../components/AccountTiles";
+import { AiAnalystPanel } from "../components/AiAnalystPanel";
 import { ChartPanel } from "../components/ChartPanel";
 import { InstrumentSearchBar } from "../components/InstrumentSearchBar";
 import { LogConsole } from "../components/LogConsole";
@@ -114,7 +115,16 @@ export function DashboardPage() {
             prefs.showWatchlist || prefs.showLogs ? "xl:col-span-9" : "xl:col-span-12"
           } ${prefs.watchlistRight ? "xl:order-1" : "xl:order-2"}`}
         >
-          {prefs.showChart && <ChartPanel />}
+          {prefs.showChart && (
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+              <div className="lg:col-span-8">
+                <ChartPanel />
+              </div>
+              <div className="lg:col-span-4">
+                <AiAnalystPanel />
+              </div>
+            </div>
+          )}
           <StrategySignalsPanel />
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
             {prefs.showPositions && (

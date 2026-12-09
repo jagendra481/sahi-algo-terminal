@@ -17,6 +17,22 @@ export function SettingsPage() {
   const [egressIp, setEgressIp] = useState<string | null>(null);
   const [paperCapital, setPaperCapital] = useState(1000000);
   const [resettingPaper, setResettingPaper] = useState(false);
+  const [aiCfg, setAiCfg] = useState<{
+    api_key_configured: boolean;
+    model: string;
+    available_models: string[];
+    min_risk_reward: number;
+    max_calls_per_minute: number;
+    daily_call_limit: number;
+    daily_cost_limit_usd: number;
+    daily_calls_used: number;
+    daily_cost_usd: number;
+    second_opinion_mode: "show_only" | "block_strong_disagree";
+    disagree_confidence_threshold: number;
+    auto_on_candle_close: boolean;
+    auto_on_strategy_signal: boolean;
+  } | null>(null);
+  const [savingAi, setSavingAi] = useState(false);
 
   const handleResetPaper = async () => {
     setResettingPaper(true);
@@ -51,7 +67,26 @@ export function SettingsPage() {
         setSmtpTo(String(a.smtp_to_email ?? ""));
       })
       .catch(() => {});
+    api.getAiConfig().then(setAiCfg).catch(() => {});
   }, []);
+
+  const handleSaveAi = async () => {
+    if (!aiCfg) return;
+    setSavingAi(true);
+    try {
+      const updated = await api.updateAiConfig(aiCfg);
+      setAiCfg(updated);
+      addToast({ type: "success", title: "AI Analyst Settings Saved" });
+    } catch (err) {
+      addToast({
+        type: "error",
+        title: "AI Settings Error",
+        message: err instanceof ApiError ? err.message : "Failed to save AI settings",
+      });
+    } finally {
+      setSavingAi(false);
+    }
+  };
 
   const handleSaveAlerts = async () => {
     try {
@@ -254,6 +289,109 @@ export function SettingsPage() {
           </div>
         </div>
       </div>
+
+      {/* AI Analyst (Claude Backend) Configuration */}
+      {aiCfg && (
+        <div className="rounded-md border border-purple-500/30 bg-white p-4 dark:bg-[#131722]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-bold uppercase tracking-wider text-purple-400">
+                AI Analyst (Anthropic Claude · Suggestions Only)
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Backend-only API call using server env <code>ANTHROPIC_API_KEY</code> (
+                <strong className={aiCfg.api_key_configured ? "text-emerald-500" : "text-amber-500"}>
+                  {aiCfg.api_key_configured ? "Configured" : "Not Set"}
+                </strong>
+                ) · Today: {aiCfg.daily_calls_used}/{aiCfg.daily_call_limit} calls ($
+                {aiCfg.daily_cost_usd.toFixed(4)} / ${aiCfg.daily_cost_limit_usd.toFixed(2)})
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={savingAi}
+              onClick={handleSaveAi}
+              className="flex items-center gap-1 rounded bg-purple-600 px-3 py-1.5 font-semibold text-white hover:bg-purple-500 disabled:opacity-50"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {savingAi ? "Saving..." : "Save AI Config"}
+            </button>
+          </div>
+
+          <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-4">
+            <div>
+              <label className="block text-[10px] text-slate-500">Claude Model ID</label>
+              <input
+                type="text"
+                list="claude-models-list"
+                value={aiCfg.model}
+                onChange={(e) => setAiCfg({ ...aiCfg, model: e.target.value })}
+                className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1 font-mono dark:border-[#1E222D] dark:bg-[#0B0E14]"
+              />
+              <datalist id="claude-models-list">
+                {aiCfg.available_models.map((m) => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
+            </div>
+            <div>
+              <label className="block text-[10px] text-slate-500">Min Risk:Reward</label>
+              <input
+                type="number"
+                step="0.1"
+                value={aiCfg.min_risk_reward}
+                onChange={(e) => setAiCfg({ ...aiCfg, min_risk_reward: Number(e.target.value) })}
+                className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1 font-mono dark:border-[#1E222D] dark:bg-[#0B0E14]"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] text-slate-500">Daily Cost Limit ($)</label>
+              <input
+                type="number"
+                step="0.25"
+                value={aiCfg.daily_cost_limit_usd}
+                onChange={(e) => setAiCfg({ ...aiCfg, daily_cost_limit_usd: Number(e.target.value) })}
+                className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1 font-mono dark:border-[#1E222D] dark:bg-[#0B0E14]"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] text-slate-500">Signal Second Opinion</label>
+              <select
+                value={aiCfg.second_opinion_mode}
+                onChange={(e) =>
+                  setAiCfg({
+                    ...aiCfg,
+                    second_opinion_mode: e.target.value as "show_only" | "block_strong_disagree",
+                  })
+                }
+                className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1 dark:border-[#1E222D] dark:bg-[#0B0E14]"
+              >
+                <option value="show_only">Show badge &amp; reason only</option>
+                <option value="block_strong_disagree">Block on strong DISAGREE</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="mt-2.5 flex flex-wrap gap-4 text-[11px]">
+            <label className="flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={aiCfg.auto_on_candle_close}
+                onChange={(e) => setAiCfg({ ...aiCfg, auto_on_candle_close: e.target.checked })}
+              />
+              Auto analyze on timeframe candle close
+            </label>
+            <label className="flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={aiCfg.auto_on_strategy_signal}
+                onChange={(e) => setAiCfg({ ...aiCfg, auto_on_strategy_signal: e.target.checked })}
+              />
+              Attach AI second opinion on strategy signals
+            </label>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

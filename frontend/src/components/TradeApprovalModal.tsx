@@ -163,6 +163,25 @@ function ApprovalCard({ item }: { item: PendingTradeApproval }) {
           <span className="text-slate-700 dark:text-slate-200">{item.reasons.join(" · ")}</span>
         </div>
 
+        {(item.ai_opinion || item.ai_opinion_reason) && (
+          <div className="flex items-start gap-2 rounded border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] dark:border-[#1E222D] dark:bg-[#0B0E14]">
+            <span
+              className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                item.ai_opinion === "AGREE"
+                  ? "bg-emerald-500/20 text-emerald-500"
+                  : item.ai_opinion === "DISAGREE"
+                  ? "bg-red-500/20 text-red-500"
+                  : "bg-amber-500/20 text-amber-500"
+              }`}
+            >
+              AI: {item.ai_opinion ?? "UNAVAILABLE"}
+            </span>
+            <span className="text-slate-600 dark:text-slate-300">
+              {item.ai_opinion_reason || "AI unavailable"}
+            </span>
+          </div>
+        )}
+
         {editing && (
           <div className="grid grid-cols-3 gap-2 rounded border border-blue-500/30 bg-blue-500/5 p-2">
             <div>

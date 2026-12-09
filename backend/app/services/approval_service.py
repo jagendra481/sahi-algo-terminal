@@ -78,6 +78,10 @@ class PendingTradeApproval:
     trailing_sl_pct: float = 0.0
     trailing_sl_pts: float = 0.0
     leg_group: str | None = None
+    ai_opinion: str | None = None
+    ai_opinion_reason: str | None = None
+    ai_confidence: int | None = None
+    ai_suggestion_id: str | None = None
     resolution_reason: str | None = None
     resolved_at: str | None = None
     order_ids: list[str] = field(default_factory=list)
@@ -239,6 +243,10 @@ class ApprovalService:
         strategy_pnl: float = 0.0,
         open_legs_map: dict[str, int] | None = None,
         leg_group: str | None = None,
+        ai_opinion: str | None = None,
+        ai_opinion_reason: str | None = None,
+        ai_confidence: int | None = None,
+        ai_suggestion_id: str | None = None,
     ) -> dict[str, Any]:
         """Run pre-card Risk Engine checks and enqueue confirmation card with countdown + Telegram alert."""
         iid, _, lot_size, _, tick_sz = await self._om._resolve_instrument_full(
@@ -343,6 +351,10 @@ class ApprovalService:
             trailing_sl_pct=protective_spec.trailing_sl_pct,
             trailing_sl_pts=protective_spec.trailing_sl_pts,
             leg_group=leg_group,
+            ai_opinion=ai_opinion,
+            ai_opinion_reason=ai_opinion_reason,
+            ai_confidence=ai_confidence,
+            ai_suggestion_id=ai_suggestion_id,
         )
         async with self._lock:
             self._approvals[approval.approval_id] = approval
@@ -583,6 +595,27 @@ class ApprovalService:
             "SIGNAL_OFF",
             f"[{strategy_name}] Signal suppressed (execution mode OFF): {txn_type} {qty} {symbol}",
             {"signal_id": signal_id, "symbol": symbol},
+        )
+
+    async def record_blocked_ai_disagree(
+        self, *, signal_id: str, strategy_id: int, strategy_name: str, symbol: str, txn_type: str, qty: int, price: float, reason: str, ai_reason: str
+    ) -> None:
+        await self._record_signal_row(
+            signal_id=signal_id,
+            strategy_id=strategy_id,
+            symbol=symbol,
+            txn_type=txn_type,
+            qty=qty,
+            price=price,
+            reason=f"{reason} [AI_BLOCKED: {ai_reason}]",
+            status="AI_BLOCKED",
+            order_ids=[],
+        )
+        await self._audit(
+            "WARNING",
+            "SIGNAL_AI_BLOCKED",
+            f"[{strategy_name}] Signal blocked by strong AI DISAGREE: {txn_type} {qty} {symbol} ({ai_reason})",
+            {"signal_id": signal_id, "symbol": symbol, "ai_reason": ai_reason},
         )
 
     async def _record_signal_row(

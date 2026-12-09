@@ -2,6 +2,17 @@
 
 ## [Unreleased - Stabilization Mode]
 
+### Added — AI Analyst Module (Backend Anthropic Claude, Sanity Checks, Second Opinion & R-Multiple Tracker)
+- **Structured Market Snapshot (`ai_analyst_snapshot.py`)**: Builds compact JSON snapshots (`~100` OHLCV candles, EMA 9/21, RSI 14, VWAP, Supertrend, ATR 14, ADX 14, Bollinger Bands, PDH/PDL/PDC, Today O/H/L, ORB 15m/30m, nearest S/R, option spot trend/ATM premiums/OI/PCR/IV, open position/SL, and market regime), plus optional chart `<canvas>` screenshot toggle.
+- **Backend-Only Anthropic Messages Integration (`ai_analyst_service.py`, `api/ai_analyst.py`)**:
+  - Configurable Claude model ID (`claude-sonnet-5-5` default from `docs.claude.com`), `max_calls_per_minute`, `daily_call_limit`, `daily_cost_limit_usd`, TTL cache, and timeout, keeping `ANTHROPIC_API_KEY` strictly on the backend.
+  - Validates strict JSON schema (`action`, `confidence`, `entry_low`/`entry_high`/`entry_price`, `stop_loss`, `targets`, `risk_reward`, `key_reasons` max 4, `invalidation`, `regime_comment`) and runs ATR/side/distance/min-R:R sanity checks; degrades cleanly to `"AI unavailable"` on timeout or invalid responses.
+  - Suggestion-only guarantee: **AI never places orders automatically**; **Send to approval** routes through `ApprovalService` + `RiskEngine` + `Approve each trade`.
+  - Attaches **AI Second Opinion** badges (`AGREE` / `CAUTION` / `DISAGREE`) onto strategy approval cards with `show_only` vs `block_strong_disagree` policy in Settings.
+  - Tracks every AI suggestion (`TARGET_HIT`, `SL_HIT`, `EXPIRED`, `pnl_r`) in SQLite (`AiSuggestionRecord`, `AiAuditRecord`), computing win rate, average R, and **Strategy Alone vs Strategy Filtered by AI** per strategy & timeframe, plus full prompt/response/token/cost/latency audit logs.
+- **UI**: Added `AiAnalystPanel` side-by-side with `ChartPanel` (including dashed Entry/SL/Target overlays on chart), second-opinion badge in `TradeApprovalModal`, and AI settings card in `SettingsPage`.
+- **Verified By**: `tests/test_phase13_ai_analyst.py` (`58 passed` across full suite) & `npm.cmd run build`.
+
 ### Added — User-Approved Strategy Execution & NO_TRADE Market-Regime Filter
 - **User-Approved Execution (`ApprovalService`, `TopBar`, `TradeApprovalModal`)**:
   - Added 3 strategy placement modes (`OFF` / `APPROVE` / `AUTO`), defaulting to **`APPROVE`** (`AUTO` disabled unless explicitly confirmed via `confirm_auto=true` / confirmation dialog; **LIVE** remains locked).

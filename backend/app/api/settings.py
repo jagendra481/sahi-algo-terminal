@@ -18,6 +18,7 @@ async def get_settings_view(container: AppContainer = Depends(get_container)) ->
         "risk": container.risk_engine.get_status(),
         "alerts": container.alert_service.get_public_config(),
         "reconciliation": container.reconciliation_service.get_status(),
+        "ai_analyst": container.ai_analyst.get_config(),
         "default_product_type": container.settings.default_product_type,
         "feed_stale_seconds": container.settings.feed_stale_seconds,
     }
@@ -44,6 +45,8 @@ async def update_settings_view(
         container.risk_engine.update_limits(body["risk_limits"])
     if "alerts" in body and isinstance(body["alerts"], dict):
         container.alert_service.update_channels(body["alerts"])
+    if "ai_analyst" in body and isinstance(body["ai_analyst"], dict):
+        container.ai_analyst.update_config(body["ai_analyst"])
     return await get_settings_view(container)
 
 

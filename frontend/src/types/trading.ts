@@ -521,8 +521,67 @@ export interface PendingTradeApproval {
   expires_at: string;
   status: "PENDING" | "APPROVED" | "REJECTED" | "EXPIRED";
   sl_order_type: string;
+  ai_opinion?: "AGREE" | "CAUTION" | "DISAGREE" | null;
+  ai_opinion_reason?: string | null;
+  ai_confidence?: number | null;
+  ai_suggestion_id?: string | null;
   resolution_reason?: string | null;
   order_ids?: string[];
+}
+
+export interface AiAnalystSuggestion {
+  available: boolean;
+  error?: string;
+  detail?: string;
+  cached?: boolean;
+  suggestion_id?: string;
+  symbol: string;
+  exchange_segment?: string;
+  instrument_id?: number;
+  timeframe?: string;
+  trigger_type?: string;
+  action?: "BUY" | "SELL" | "EXIT" | "HOLD" | "NO_TRADE";
+  confidence?: number;
+  entry_price?: number;
+  entry_low?: number;
+  entry_high?: number;
+  stop_loss?: number;
+  targets?: number[];
+  risk_reward?: number;
+  key_reasons?: string[];
+  invalidation?: string;
+  regime_comment?: string;
+  sanity_passed?: boolean;
+  sanity_flags?: string[];
+  second_opinion?: "AGREE" | "CAUTION" | "DISAGREE" | null;
+  second_opinion_reason?: string | null;
+  user_disposition?: string;
+  outcome?: string;
+  pnl_r?: number;
+  current_ltp?: number;
+  tick_age_seconds?: number | null;
+  model?: string;
+  latency_ms?: number;
+  cost_usd?: number;
+  created_at?: string;
+}
+
+export interface AiAnalystConfig {
+  api_key_configured: boolean;
+  model: string;
+  available_models: string[];
+  timeout_seconds: number;
+  max_calls_per_minute: number;
+  daily_call_limit: number;
+  daily_cost_limit_usd: number;
+  daily_calls_used: number;
+  daily_cost_usd: number;
+  cache_ttl_seconds: number;
+  min_risk_reward: number;
+  second_opinion_mode: "show_only" | "block_strong_disagree";
+  disagree_confidence_threshold: number;
+  auto_on_candle_close: boolean;
+  auto_on_strategy_signal: boolean;
 }
 
 export interface StrategyStateSnapshot {

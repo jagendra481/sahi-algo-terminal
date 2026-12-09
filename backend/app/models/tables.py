@@ -345,3 +345,70 @@ class ProtectiveBracket(Base):
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+
+class AiSuggestionRecord(Base):
+    """Persisted AI Analyst suggestions, snapshots, and outcome tracking (R-multiples)."""
+
+    __tablename__ = "ai_suggestions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    suggestion_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    symbol: Mapped[str] = mapped_column(String(64), index=True)
+    exchange_segment: Mapped[str] = mapped_column(String(16), default="NSE")
+    instrument_id: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    timeframe: Mapped[str] = mapped_column(String(8), default="5m", index=True)
+    trigger_type: Mapped[str] = mapped_column(String(24), default="MANUAL")  # MANUAL | CANDLE_CLOSE | SIGNAL
+    strategy_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    strategy_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    signal_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+
+    action: Mapped[str] = mapped_column(String(16), default="NO_TRADE", index=True)  # BUY | SELL | EXIT | HOLD | NO_TRADE
+    confidence: Mapped[int] = mapped_column(Integer, default=0)
+    entry_price: Mapped[float] = mapped_column(Float, default=0.0)
+    entry_low: Mapped[float] = mapped_column(Float, default=0.0)
+    entry_high: Mapped[float] = mapped_column(Float, default=0.0)
+    stop_loss: Mapped[float] = mapped_column(Float, default=0.0)
+    targets_json: Mapped[str] = mapped_column(Text, default="[]")
+    risk_reward: Mapped[float] = mapped_column(Float, default=0.0)
+    key_reasons_json: Mapped[str] = mapped_column(Text, default="[]")
+    invalidation: Mapped[str] = mapped_column(Text, default="")
+    regime_comment: Mapped[str] = mapped_column(Text, default="")
+
+    second_opinion: Mapped[str | None] = mapped_column(String(16), nullable=True)  # AGREE | CAUTION | DISAGREE
+    second_opinion_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sanity_passed: Mapped[bool] = mapped_column(Boolean, default=True)
+    sanity_flags_json: Mapped[str] = mapped_column(Text, default="[]")
+    user_disposition: Mapped[str] = mapped_column(String(24), default="PENDING")  # PENDING | SENT_TO_APPROVAL | DISMISSED | BLOCKED
+
+    outcome: Mapped[str] = mapped_column(String(24), default="OPEN", index=True)  # OPEN | TARGET_HIT | SL_HIT | EXPIRED | N_A
+    pnl_r: Mapped[float] = mapped_column(Float, default=0.0)
+    exit_price: Mapped[float] = mapped_column(Float, default=0.0)
+    snapshot_json: Mapped[str] = mapped_column(Text, default="{}")
+    model: Mapped[str] = mapped_column(String(64), default="")
+    latency_ms: Mapped[float] = mapped_column(Float, default=0.0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+    evaluated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AiAuditRecord(Base):
+    """Audit trail of prompts, raw AI responses, latency, tokens, and USD cost."""
+
+    __tablename__ = "ai_audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    suggestion_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    symbol: Mapped[str] = mapped_column(String(64), default="", index=True)
+    model: Mapped[str] = mapped_column(String(64), default="")
+    trigger_type: Mapped[str] = mapped_column(String(24), default="MANUAL")
+    included_image: Mapped[bool] = mapped_column(Boolean, default=False)
+    prompt_text: Mapped[str] = mapped_column(Text, default="")
+    response_text: Mapped[str] = mapped_column(Text, default="")
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    latency_ms: Mapped[float] = mapped_column(Float, default=0.0)
+    status: Mapped[str] = mapped_column(String(24), default="OK")  # OK | ERROR | TIMEOUT | INVALID_JSON | RATE_LIMITED | COST_LIMITED
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)

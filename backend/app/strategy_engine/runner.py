@@ -120,6 +120,7 @@ class StrategyRunner:
         self._risk_checker: Any = None  # attached in Phase 4
         self._protective: Any = None
         self._approval_service: Any = None
+        self._ai_analyst: Any = None
         self.auto_place_broker_sl: bool = False
 
     def attach_risk_engine(self, risk_engine: Any) -> None:
@@ -132,6 +133,9 @@ class StrategyRunner:
     def attach_approval_service(self, approval_service: Any) -> None:
         self._approval_service = approval_service
         approval_service.attach_callbacks(on_approved_leg=self.on_approved_leg, risk_engine=self._risk_checker)
+
+    def attach_ai_analyst(self, ai_analyst: Any) -> None:
+        self._ai_analyst = ai_analyst
 
     def sync_bracket_exit(self, strategy_id: int, symbol: str, reason: str) -> None:
         """Close local strategy leg tracking when broker-side SL or Target completes."""
@@ -437,6 +441,28 @@ class StrategyRunner:
         st.last_atr_pct = regime_ev.atr_pct
         regime_enabled = bool(regime_cfg.get("enabled", False))
 
+        # Trigger AI Analyst on candle close if enabled (never per tick)
+        if self._ai_analyst is not None and self._ai_analyst.auto_on_candle_close:
+            iid_cc = next(
+                (int(s.get("instrument_id") or 0) for s in st.symbols if s.get("symbol") == symbol),
+                0,
+            )
+            seg_cc = ctx._segments.get(symbol, "NSE")
+            try:
+                asyncio.create_task(
+                    self._ai_analyst.analyze(
+                        instrument_id=iid_cc,
+                        symbol=symbol,
+                        exchange_segment=seg_cc,
+                        timeframe=st.strategy.timeframe,
+                        trigger_type="CANDLE_CLOSE",
+                        strategy_id=st.strategy.id,
+                        strategy_name=st.strategy.name,
+                    )
+                )
+            except RuntimeError:
+                pass
+
         if st.strategy.kind == "PYTHON" and st.compiled is not None:
             try:
                 run_hook_with_timeout(st.compiled.on_candle, ctx, symbol, candle, timeout_s=1.0)
@@ -731,6 +757,62 @@ class StrategyRunner:
         st.last_no_trade_log_key = ""
         self._emit_strategy_state(st)
 
+        # AI Analyst second opinion on non-exit strategy signals (optional / never blocks if AI unavailable)
+        ai_opinion: str | None = None
+        ai_opinion_reason: str | None = None
+        ai_confidence: int | None = None
+        ai_suggestion_id: str | None = None
+        if not sig.is_exit and self._ai_analyst is not None and self._ai_analyst.auto_on_strategy_signal:
+            try:
+                iid = next(
+                    (int(s.get("instrument_id") or 0) for s in st.symbols if s.get("symbol") == sig.symbol),
+                    0,
+                )
+                ai_res = await self._ai_analyst.analyze(
+                    instrument_id=iid,
+                    symbol=sig.symbol,
+                    exchange_segment=sig.exchange_segment,
+                    timeframe=st.strategy.timeframe,
+                    trigger_type="SIGNAL",
+                    strategy_id=st.strategy.id,
+                    strategy_name=st.strategy.name,
+                    signal_id=signal_id,
+                    strategy_signal={
+                        "txn_type": sig.txn_type,
+                        "qty": qty,
+                        "price": ref_price or sig.price,
+                        "reason": sig.reason,
+                    },
+                )
+                if ai_res.get("available"):
+                    ai_opinion = ai_res.get("second_opinion")
+                    ai_opinion_reason = ai_res.get("second_opinion_reason")
+                    ai_confidence = int(ai_res.get("confidence") or 0)
+                    ai_suggestion_id = ai_res.get("suggestion_id")
+                    if (
+                        self._ai_analyst.second_opinion_mode == "block_strong_disagree"
+                        and ai_opinion == "DISAGREE"
+                        and ai_confidence >= self._ai_analyst.disagree_confidence_threshold
+                    ):
+                        if self._approval_service is not None:
+                            await self._approval_service.record_blocked_ai_disagree(
+                                signal_id=signal_id,
+                                strategy_id=st.strategy.id,
+                                strategy_name=st.strategy.name,
+                                symbol=sig.symbol,
+                                txn_type=sig.txn_type,
+                                qty=qty,
+                                price=ref_price or sig.price,
+                                reason=sig.reason,
+                                ai_reason=ai_opinion_reason or "AI strong disagree",
+                            )
+                        return []
+                else:
+                    ai_opinion_reason = ai_res.get("error") or "AI unavailable"
+            except Exception as exc:
+                logger.warning("AI second opinion skipped safely: %s", exc)
+                ai_opinion_reason = "AI unavailable"
+
         # User-Approved Execution gate for strategy entry signals (OFF | APPROVE | AUTO)
         if not sig.is_exit and self._approval_service is not None:
             mode = self._approval_service.placement_mode
@@ -759,6 +841,10 @@ class StrategyRunner:
                     strategy_pnl=st.realised_pnl,
                     open_legs_map={k: v.qty for k, v in st.open_legs.items()},
                     leg_group=sig.leg_group,
+                    ai_opinion=ai_opinion,
+                    ai_opinion_reason=ai_opinion_reason,
+                    ai_confidence=ai_confidence,
+                    ai_suggestion_id=ai_suggestion_id,
                 )
                 return []
 

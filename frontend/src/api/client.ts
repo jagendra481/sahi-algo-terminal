@@ -28,6 +28,8 @@ import type {
   ExecutionPlacementMode,
   PendingTradeApproval,
   StrategyStateSnapshot,
+  AiAnalystConfig,
+  AiAnalystSuggestion,
 } from "../types/trading";
 
 export class ApiError extends Error {
@@ -535,6 +537,64 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
+
+  // AI Analyst (suggestions only, backend Anthropic API)
+  getAiConfig: () => request<AiAnalystConfig>("/api/ai/config"),
+
+  updateAiConfig: (body: Partial<AiAnalystConfig>) =>
+    request<{ ok: boolean } & AiAnalystConfig>("/api/ai/config", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+
+  analyzeAi: (body: {
+    instrument_id: number;
+    symbol: string;
+    exchange_segment: string;
+    timeframe: string;
+    include_chart_image?: boolean;
+    chart_image_base64?: string | null;
+    force_refresh?: boolean;
+  }) =>
+    request<AiAnalystSuggestion>("/api/ai/analyze", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  getLatestAi: (symbol: string, exchangeSegment: string, timeframe: string) =>
+    request<{ suggestion: AiAnalystSuggestion | null }>(
+      `/api/ai/latest?symbol=${encodeURIComponent(symbol)}&exchange_segment=${encodeURIComponent(
+        exchangeSegment
+      )}&timeframe=${encodeURIComponent(timeframe)}`
+    ),
+
+  sendAiToApproval: (suggestionId: string, lots = 1) =>
+    request<{ ok: boolean; approval: PendingTradeApproval }>(
+      `/api/ai/suggestions/${encodeURIComponent(suggestionId)}/send-to-approval`,
+      { method: "POST", body: JSON.stringify({ lots }) }
+    ),
+
+  dismissAi: (suggestionId: string) =>
+    request<{ ok: boolean; suggestion_id: string }>(
+      `/api/ai/suggestions/${encodeURIComponent(suggestionId)}/dismiss`,
+      { method: "POST" }
+    ),
+
+  getAiPerformance: () =>
+    request<{
+      overall: Record<string, number>;
+      strategy_comparison: {
+        strategy_alone: Record<string, number>;
+        strategy_filtered_by_ai: Record<string, number>;
+        disagreed_blocked_count: number;
+      };
+      by_timeframe: Record<string, Record<string, number>>;
+      by_strategy: Record<string, Record<string, number>>;
+      recent_suggestions: Record<string, unknown>[];
+    }>("/api/ai/performance"),
+
+  getAiAuditLogs: (limit = 30) =>
+    request<{ logs: Record<string, unknown>[] }>(`/api/ai/audit?limit=${limit}`),
 
   testAlert: () =>
     request<{ ok: boolean; dispatched: { telegram: boolean; email: boolean } }>(

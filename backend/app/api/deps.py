@@ -10,6 +10,7 @@ from app.broker.paper_broker import PaperBroker
 from app.broker.rate_limiter import CentralRateLimiter
 from app.config import Settings
 from app.risk.engine import RiskEngine
+from app.services.ai_analyst_service import AiAnalystService
 from app.services.alert_service import AlertService
 from app.services.approval_service import ApprovalService
 from app.services.auth_service import AuthService
@@ -45,6 +46,7 @@ class AppContainer:
     multichart_service: MultiChartService
     strategy_runner: StrategyRunner
     approval_service: ApprovalService
+    ai_analyst: AiAnalystService
     risk_engine: RiskEngine
     alert_service: AlertService
     report_service: ReportService

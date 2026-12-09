@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import (
     account,
+    ai_analyst as ai_analyst_api,
     auth,
     backtest,
     charts as charts_api,
@@ -35,6 +36,7 @@ from app.config import get_settings
 from app.logging_config import register_masked_secrets, setup_logging
 from app.models.database import create_all_tables, dispose_db, init_db_engine
 from app.risk.engine import RiskEngine
+from app.services.ai_analyst_service import AiAnalystService
 from app.services.alert_service import AlertService
 from app.services.approval_service import ApprovalService
 from app.services.auth_service import IST, AuthService
@@ -118,6 +120,18 @@ async def lifespan(app: FastAPI):
         alert_service,
         event_bus,
     )
+    ai_analyst = AiAnalystService(
+        settings=settings,
+        candle_service=candle_service,
+        marketdata_service=marketdata_service,
+        instrument_service=instrument_service,
+        order_manager=order_manager,
+        approval_service=approval_service,
+        portfolio_service=portfolio_service,
+        protective_manager=protective_manager,
+        options_service=options_service,
+        bus=event_bus,
+    )
     multichart_service = MultiChartService(marketdata_service, alert_service, event_bus)
     report_service = ReportService()
     reconciliation_service = ReconciliationService(
@@ -131,6 +145,7 @@ async def lifespan(app: FastAPI):
     strategy_runner.attach_protective_manager(protective_manager)
     strategy_runner.attach_risk_engine(risk_engine)
     strategy_runner.attach_approval_service(approval_service)
+    strategy_runner.attach_ai_analyst(ai_analyst)
     protective_manager.attach_callbacks(
         portfolio_service=portfolio_service,
         strategy_sync_cb=strategy_runner.sync_bracket_exit,
@@ -169,9 +184,23 @@ async def lifespan(app: FastAPI):
         except RuntimeError:
             pass
 
+    def _on_tick_ai_eval(tick: Any) -> None:
+        if not ai_analyst._latest_by_symbol:
+            return
+        try:
+            task = asyncio.create_task(ai_analyst.evaluate_tick_outcomes(tick))
+            task.add_done_callback(
+                lambda t: logger.warning("AI outcome eval error: %s", t.exception())
+                if not t.cancelled() and t.exception() is not None
+                else None
+            )
+        except RuntimeError:
+            pass
+
     marketdata_service.register_tick_listener(candle_service.on_tick)
     marketdata_service.register_tick_listener(paper_broker.on_tick)
     marketdata_service.register_tick_listener(_on_tick_protective)
+    marketdata_service.register_tick_listener(_on_tick_ai_eval)
     marketdata_service.register_tick_listener(multichart_service.on_tick)
     marketdata_service.register_tick_listener(_on_tick_strategy)
 
@@ -205,6 +234,7 @@ async def lifespan(app: FastAPI):
         multichart_service=multichart_service,
         strategy_runner=strategy_runner,
         approval_service=approval_service,
+        ai_analyst=ai_analyst,
         risk_engine=risk_engine,
         alert_service=alert_service,
         report_service=report_service,
@@ -313,6 +343,7 @@ def create_app() -> FastAPI:
     app.include_router(risk.router)
     app.include_router(reports.router)
     app.include_router(settings_api.router)
+    app.include_router(ai_analyst_api.router)
     app.include_router(system_api.router)
     app.include_router(ws_relay.router)
 
