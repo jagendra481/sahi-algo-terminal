@@ -155,6 +155,8 @@ async def _build_ai_stack(tmp_path, monkeypatch, db_name: str = "ai.db"):
     broker = AsyncMock()
     broker.token_scopes = ["orders.write", "marketdata.read"]
     settings = Settings()
+    settings.ai_provider = "anthropic"
+    settings.gemini_api_key = ""
     settings.anthropic_api_key = "sk-ant-test-mock-key"
     settings.anthropic_model = "claude-sonnet-5-5"
     settings.ai_max_calls_per_minute = 3
@@ -395,8 +397,14 @@ async def test_ai_second_opinion_and_performance_tracker_r_multiples(tmp_path, m
 
 
 def test_ai_routes_with_fastapi_client(tmp_path, monkeypatch) -> None:
+    from app.config import get_settings
+
     monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{(tmp_path / 'p13api.db').as_posix()}")
     monkeypatch.setenv("DEFAULT_EXECUTION_MODE", "PAPER")
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    get_settings.cache_clear()
 
     with TestClient(app) as client:
         # LIVE stays locked
@@ -408,6 +416,7 @@ def test_ai_routes_with_fastapi_client(tmp_path, monkeypatch) -> None:
         assert cfg.status_code == 200
         assert "api_key_configured" in cfg.json()
         assert "anthropic_api_key" not in cfg.json()
+        assert "gemini_api_key" not in cfg.json()
 
         # Without key configured -> graceful "AI unavailable" (status 200 payload, no crash)
         ana = client.post(
@@ -420,3 +429,65 @@ def test_ai_routes_with_fastapi_client(tmp_path, monkeypatch) -> None:
 
         assert client.get("/api/ai/performance").status_code == 200
         assert client.get("/api/ai/audit").status_code == 200
+    get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_gemini_provider_request_and_response_parsing(tmp_path, monkeypatch) -> None:
+    ltp, _, auth, _, _, _, apr, ai, _ = await _build_ai_stack(tmp_path, monkeypatch, "aigem.db")
+    try:
+        ai._settings.gemini_api_key = "test-gemini-key"
+        ai.update_config({"provider": "gemini", "model": "gemini-2.5-flash"})
+        cfg = ai.get_config()
+        assert cfg["active_provider"] == "gemini"
+        assert cfg["gemini_api_key_configured"] is True
+        assert cfg["model"] == "gemini-2.5-flash"
+
+        gemini_payload = {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {
+                                "text": json.dumps(
+                                    {
+                                        "action": "BUY",
+                                        "confidence": 81,
+                                        "entry_price": ltp,
+                                        "entry_low": round(ltp - 2, 2),
+                                        "entry_high": round(ltp + 2, 2),
+                                        "stop_loss": round(ltp - 10, 2),
+                                        "targets": [round(ltp + 20, 2)],
+                                        "risk_reward": 2.0,
+                                        "key_reasons": ["Trend aligned on Gemini"],
+                                        "invalidation": "Close below VWAP",
+                                        "regime_comment": "TRENDING",
+                                    }
+                                )
+                            }
+                        ]
+                    }
+                }
+            ],
+            "usageMetadata": {"promptTokenCount": 1000, "candidatesTokenCount": 150},
+        }
+        ai._post_gemini = AsyncMock(return_value=(gemini_payload, 110.0))
+
+        res = await ai.analyze(
+            instrument_id=12027,
+            symbol="RELIANCE",
+            timeframe="5m",
+            include_chart_image=True,
+            chart_image_base64="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+            force_refresh=True,
+        )
+        assert res["available"] is True
+        assert res["provider"] == "gemini"
+        assert res["model"] == "gemini-2.5-flash"
+        assert res["sanity_passed"] is True
+        assert res["cost_usd"] > 0
+        sent_parts = ai._post_gemini.call_args.args[1]["contents"][0]["parts"]
+        assert "inlineData" in sent_parts[0]
+        assert auth.live_unlocked is False
+    finally:
+        await dispose_db()

@@ -567,7 +567,11 @@ export interface AiAnalystSuggestion {
 }
 
 export interface AiAnalystConfig {
+  provider?: "auto" | "gemini" | "anthropic";
+  active_provider?: "gemini" | "anthropic";
   api_key_configured: boolean;
+  gemini_api_key_configured?: boolean;
+  anthropic_api_key_configured?: boolean;
   model: string;
   available_models: string[];
   timeout_seconds: number;

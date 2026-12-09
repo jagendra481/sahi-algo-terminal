@@ -35,9 +35,12 @@ logger = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
 ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
 ANTHROPIC_VERSION = "2023-06-01"
+GEMINI_MODELS_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
-# Official Anthropic pricing ($ per 1M tokens) from docs.claude.com
+# Official pricing ($ per 1M tokens)
 MODEL_PRICING_PER_MTOK: dict[str, tuple[float, float]] = {
+    "gemini-2.5-flash": (0.15, 0.60),
+    "gemini-2.5-pro": (1.25, 10.00),
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-opus-5-5": (4.00, 20.00),
@@ -100,6 +103,36 @@ AI_OUTPUT_JSON_SCHEMA: dict[str, Any] = {
         "regime_comment",
     ],
     "additionalProperties": False,
+}
+
+GEMINI_RESPONSE_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "action": {"type": "STRING", "enum": ["BUY", "SELL", "EXIT", "HOLD", "NO_TRADE"]},
+        "confidence": {"type": "INTEGER"},
+        "entry_price": {"type": "NUMBER"},
+        "entry_low": {"type": "NUMBER"},
+        "entry_high": {"type": "NUMBER"},
+        "stop_loss": {"type": "NUMBER"},
+        "targets": {"type": "ARRAY", "items": {"type": "NUMBER"}},
+        "risk_reward": {"type": "NUMBER"},
+        "key_reasons": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "invalidation": {"type": "STRING"},
+        "regime_comment": {"type": "STRING"},
+    },
+    "required": [
+        "action",
+        "confidence",
+        "entry_price",
+        "entry_low",
+        "entry_high",
+        "stop_loss",
+        "targets",
+        "risk_reward",
+        "key_reasons",
+        "invalidation",
+        "regime_comment",
+    ],
 }
 
 
@@ -206,7 +239,11 @@ class AiAnalystService:
         self._options = options_service
         self._bus = bus
 
-        self.model: str = settings.anthropic_model
+        self.provider: Literal["auto", "gemini", "anthropic"] = settings.ai_provider
+        if self._resolve_provider() == "gemini":
+            self.model: str = settings.gemini_model
+        else:
+            self.model = settings.anthropic_model
         self.timeout_seconds: float = settings.ai_timeout_seconds
         self.max_calls_per_minute: int = settings.ai_max_calls_per_minute
         self.daily_call_limit: int = settings.ai_daily_call_limit
@@ -234,11 +271,31 @@ class AiAnalystService:
             self._daily_calls = 0
             self._daily_cost_usd = 0.0
 
+    def _resolve_provider(self) -> Literal["gemini", "anthropic"]:
+        if self.provider in ("gemini", "anthropic"):
+            return self.provider  # type: ignore[return-value]
+        if self._settings.gemini_api_key.strip():
+            return "gemini"
+        return "anthropic"
+
+    def _active_model_for_provider(self, provider: Literal["gemini", "anthropic"]) -> str:
+        cur = self.model.strip()
+        if provider == "gemini":
+            return cur if cur.startswith("gemini") else self._settings.gemini_model
+        return cur if cur.startswith("claude") else self._settings.anthropic_model
+
     def get_config(self) -> dict[str, Any]:
         self._reset_daily_if_needed()
+        active_prov = self._resolve_provider()
+        gem_ok = bool(self._settings.gemini_api_key.strip())
+        ant_ok = bool(self._settings.anthropic_api_key.strip())
         return {
-            "api_key_configured": bool(self._settings.anthropic_api_key.strip()),
-            "model": self.model,
+            "provider": self.provider,
+            "active_provider": active_prov,
+            "api_key_configured": gem_ok if active_prov == "gemini" else ant_ok,
+            "gemini_api_key_configured": gem_ok,
+            "anthropic_api_key_configured": ant_ok,
+            "model": self._active_model_for_provider(active_prov),
             "available_models": list(MODEL_PRICING_PER_MTOK.keys()),
             "timeout_seconds": self.timeout_seconds,
             "max_calls_per_minute": self.max_calls_per_minute,
@@ -255,6 +312,9 @@ class AiAnalystService:
         }
 
     def update_config(self, updates: dict[str, Any]) -> dict[str, Any]:
+        if updates.get("provider") in ("auto", "gemini", "anthropic"):
+            self.provider = updates["provider"]
+            self.model = self._active_model_for_provider(self._resolve_provider())
         if "model" in updates and str(updates["model"]).strip():
             self.model = str(updates["model"]).strip()
         if "timeout_seconds" in updates:
@@ -288,6 +348,19 @@ class AiAnalystService:
         }
         async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
             resp = await client.post(ANTHROPIC_MESSAGES_URL, headers=headers, json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+        return data, round((time.perf_counter() - t0) * 1000.0, 1)
+
+    async def _post_gemini(self, model: str, payload: dict[str, Any]) -> tuple[dict[str, Any], float]:
+        t0 = time.perf_counter()
+        headers = {
+            "x-goog-api-key": self._settings.gemini_api_key.strip(),
+            "Content-Type": "application/json",
+        }
+        url = f"{GEMINI_MODELS_BASE_URL}/{model}:generateContent"
+        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            resp = await client.post(url, headers=headers, json=payload)
             resp.raise_for_status()
             data = resp.json()
         return data, round((time.perf_counter() - t0) * 1000.0, 1)
@@ -368,14 +441,22 @@ class AiAnalystService:
 
         # 3. Verify API key, rate limit, and daily call/cost caps cleanly
         self._reset_daily_if_needed()
-        if not self._settings.anthropic_api_key.strip():
+        active_provider = self._resolve_provider()
+        eff_model = self._active_model_for_provider(active_provider)
+        key_ok = (
+            bool(self._settings.gemini_api_key.strip())
+            if active_provider == "gemini"
+            else bool(self._settings.anthropic_api_key.strip())
+        )
+        if not key_ok:
+            env_hint = "GEMINI_API_KEY" if active_provider == "gemini" else "ANTHROPIC_API_KEY"
             return await self._unavailable_fallback(
                 symbol=symbol,
                 instrument_id=instrument_id,
                 timeframe=timeframe,
                 trigger_type=trigger_type,
                 status="NO_API_KEY",
-                reason="AI unavailable (ANTHROPIC_API_KEY not configured on server)",
+                reason=f"AI unavailable ({env_hint} not configured on server)",
                 snapshot=snapshot,
             )
 
@@ -412,43 +493,56 @@ class AiAnalystService:
                 snapshot=snapshot,
             )
 
-        # 4. Build Messages API request (compact JSON text + optional image block FIRST per Claude docs)
+        # 4. Build provider request (compact JSON text + optional chart image)
         snapshot_prompt = json.dumps(snapshot, separators=(",", ":"))
-        content_blocks: list[dict[str, Any]] = []
         used_image = False
+        b64 = ""
         if include_chart_image and chart_image_base64:
             b64 = chart_image_base64.split(",", 1)[-1].strip()
             if b64:
-                content_blocks.append(
-                    {
-                        "type": "image",
-                        "source": {"type": "base64", "media_type": "image/png", "data": b64},
-                    }
-                )
                 used_image = True
-        content_blocks.append(
-            {
-                "type": "text",
-                "text": (
-                    "Analyze this structured Sahi market snapshot and return ONLY JSON matching the schema.\n"
-                    f"MARKET_SNAPSHOT={snapshot_prompt}"
-                ),
-            }
-        )
 
-        payload: dict[str, Any] = {
-            "model": self.model,
-            "max_tokens": 700,
-            "system": AI_SYSTEM_PROMPT,
-            "messages": [{"role": "user", "content": content_blocks}],
-            "output_config": {
-                "format": {"type": "json_schema", "schema": AI_OUTPUT_JSON_SCHEMA}
-            },
-        }
+        user_instruction = (
+            "Analyze this structured Sahi market snapshot and return ONLY JSON matching the schema.\n"
+            f"MARKET_SNAPSHOT={snapshot_prompt}"
+        )
 
         self._call_timestamps.append(now_mono)
         try:
-            raw_resp, latency_ms = await self._post_anthropic(payload)
+            if active_provider == "gemini":
+                gem_parts: list[dict[str, Any]] = []
+                if used_image:
+                    gem_parts.append({"inlineData": {"mimeType": "image/png", "data": b64}})
+                gem_parts.append({"text": user_instruction})
+                gem_payload: dict[str, Any] = {
+                    "systemInstruction": {"parts": [{"text": AI_SYSTEM_PROMPT}]},
+                    "contents": [{"role": "user", "parts": gem_parts}],
+                    "generationConfig": {
+                        "responseMimeType": "application/json",
+                        "responseSchema": GEMINI_RESPONSE_SCHEMA,
+                    },
+                }
+                raw_resp, latency_ms = await self._post_gemini(eff_model, gem_payload)
+            else:
+                content_blocks: list[dict[str, Any]] = []
+                if used_image:
+                    content_blocks.append(
+                        {
+                            "type": "image",
+                            "source": {"type": "base64", "media_type": "image/png", "data": b64},
+                        }
+                    )
+                content_blocks.append({"type": "text", "text": user_instruction})
+                ant_payload: dict[str, Any] = {
+                    "model": eff_model,
+                    "max_tokens": 700,
+                    "system": AI_SYSTEM_PROMPT,
+                    "messages": [{"role": "user", "content": content_blocks}],
+                    "output_config": {
+                        "format": {"type": "json_schema", "schema": AI_OUTPUT_JSON_SCHEMA}
+                    },
+                }
+                raw_resp, latency_ms = await self._post_anthropic(ant_payload)
         except httpx.TimeoutException as exc:
             return await self._unavailable_fallback(
                 symbol=symbol,
@@ -474,19 +568,27 @@ class AiAnalystService:
                 included_image=used_image,
             )
 
-        usage = raw_resp.get("usage") or {}
-        in_tok = int(usage.get("input_tokens") or 0)
-        out_tok = int(usage.get("output_tokens") or 0)
-        cost_usd = _estimate_cost_usd(self.model, in_tok, out_tok)
+        if active_provider == "gemini":
+            um = raw_resp.get("usageMetadata") or {}
+            in_tok = int(um.get("promptTokenCount") or 0)
+            out_tok = int(um.get("candidatesTokenCount") or 0)
+            cands = raw_resp.get("candidates") or []
+            parts_out = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+            raw_text = "\n".join(str(p.get("text", "")) for p in parts_out if isinstance(p, dict)).strip()
+        else:
+            usage = raw_resp.get("usage") or {}
+            in_tok = int(usage.get("input_tokens") or 0)
+            out_tok = int(usage.get("output_tokens") or 0)
+            text_parts = [
+                b.get("text", "")
+                for b in (raw_resp.get("content") or [])
+                if isinstance(b, dict) and b.get("type") == "text"
+            ]
+            raw_text = "\n".join(text_parts).strip()
+
+        cost_usd = _estimate_cost_usd(eff_model, in_tok, out_tok)
         self._daily_calls += 1
         self._daily_cost_usd = round(self._daily_cost_usd + cost_usd, 6)
-
-        text_parts = [
-            b.get("text", "")
-            for b in (raw_resp.get("content") or [])
-            if isinstance(b, dict) and b.get("type") == "text"
-        ]
-        raw_text = "\n".join(text_parts).strip()
 
         parsed = self._parse_ai_json(raw_text)
         if parsed is None:
@@ -546,7 +648,8 @@ class AiAnalystService:
             "pnl_r": 0.0,
             "current_ltp": snapshot["price"]["current_ltp"],
             "tick_age_seconds": snapshot["price"]["tick_age_seconds"],
-            "model": self.model,
+            "provider": active_provider,
+            "model": eff_model,
             "latency_ms": latency_ms,
             "cost_usd": cost_usd,
             "created_at": created_at,

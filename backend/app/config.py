@@ -72,7 +72,10 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_to_email: str = ""
 
-    # AI Analyst (Anthropic Claude backend-only integration; never places orders automatically)
+    # AI Analyst (Gemini & Anthropic Claude backend-only; never places orders automatically)
+    ai_provider: Literal["auto", "gemini", "anthropic"] = "auto"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-sonnet-5-5"
     ai_timeout_seconds: float = 20.0

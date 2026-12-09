@@ -18,7 +18,11 @@ export function SettingsPage() {
   const [paperCapital, setPaperCapital] = useState(1000000);
   const [resettingPaper, setResettingPaper] = useState(false);
   const [aiCfg, setAiCfg] = useState<{
+    provider?: "auto" | "gemini" | "anthropic";
+    active_provider?: "gemini" | "anthropic";
     api_key_configured: boolean;
+    gemini_api_key_configured?: boolean;
+    anthropic_api_key_configured?: boolean;
     model: string;
     available_models: string[];
     min_risk_reward: number;
@@ -296,14 +300,19 @@ export function SettingsPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-bold uppercase tracking-wider text-purple-400">
-                AI Analyst (Anthropic Claude · Suggestions Only)
+                AI Analyst (Gemini &amp; Anthropic Claude · Suggestions Only)
               </h3>
               <p className="text-[11px] text-slate-500">
-                Backend-only API call using server env <code>ANTHROPIC_API_KEY</code> (
-                <strong className={aiCfg.api_key_configured ? "text-emerald-500" : "text-amber-500"}>
-                  {aiCfg.api_key_configured ? "Configured" : "Not Set"}
-                </strong>
-                ) · Today: {aiCfg.daily_calls_used}/{aiCfg.daily_call_limit} calls ($
+                Active: <strong>{(aiCfg.active_provider ?? "gemini").toUpperCase()}</strong> ·{" "}
+                <code>GEMINI_API_KEY</code>:{" "}
+                <strong className={aiCfg.gemini_api_key_configured ? "text-emerald-500" : "text-amber-500"}>
+                  {aiCfg.gemini_api_key_configured ? "Configured" : "Not Set"}
+                </strong>{" "}
+                · <code>ANTHROPIC_API_KEY</code>:{" "}
+                <strong className={aiCfg.anthropic_api_key_configured ? "text-emerald-500" : "text-amber-500"}>
+                  {aiCfg.anthropic_api_key_configured ? "Configured" : "Not Set"}
+                </strong>{" "}
+                · Today: {aiCfg.daily_calls_used}/{aiCfg.daily_call_limit} calls ($
                 {aiCfg.daily_cost_usd.toFixed(4)} / ${aiCfg.daily_cost_limit_usd.toFixed(2)})
               </p>
             </div>
@@ -318,17 +327,31 @@ export function SettingsPage() {
             </button>
           </div>
 
-          <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-4">
+          <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-5">
             <div>
-              <label className="block text-[10px] text-slate-500">Claude Model ID</label>
+              <label className="block text-[10px] text-slate-500">AI Provider</label>
+              <select
+                value={aiCfg.provider ?? "auto"}
+                onChange={(e) =>
+                  setAiCfg({ ...aiCfg, provider: e.target.value as "auto" | "gemini" | "anthropic" })
+                }
+                className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1 dark:border-[#1E222D] dark:bg-[#0B0E14]"
+              >
+                <option value="auto">Auto (Prefer Gemini)</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="anthropic">Anthropic Claude</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[10px] text-slate-500">Model ID</label>
               <input
                 type="text"
-                list="claude-models-list"
+                list="ai-models-list"
                 value={aiCfg.model}
                 onChange={(e) => setAiCfg({ ...aiCfg, model: e.target.value })}
                 className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1 font-mono dark:border-[#1E222D] dark:bg-[#0B0E14]"
               />
-              <datalist id="claude-models-list">
+              <datalist id="ai-models-list">
                 {aiCfg.available_models.map((m) => (
                   <option key={m} value={m} />
                 ))}
